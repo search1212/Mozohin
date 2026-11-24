@@ -18,12 +18,20 @@
 ```bash
 python -m venv .venv
 .venv\Scripts\activate          # Windows
-pip install -e .                # или pip install fastapi uvicorn jinja2 aiosqlite aiohttp python-dotenv
+pip install -r requirements.txt
 
 copy .env.example .env          # Windows
 # отредактируйте ADMIN_PASSWORD и SECRET_KEY
 
 python -m uvicorn app.main:app --reload
+```
+
+Тесты и линтер (по желанию):
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest -q
+python -m ruff check app tests
 ```
 
 Открыть:

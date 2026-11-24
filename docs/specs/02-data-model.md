@@ -113,6 +113,16 @@
 | raw_response | TEXT NOT NULL DEFAULT '' | сырой ответ модели |
 | created_at | INTEGER NOT NULL | |
 
+## app_meta — служебные флаги
+
+| Поле | Тип | Описание |
+|---|---|---|
+| key | TEXT PK | имя флага |
+| value | TEXT NOT NULL | значение |
+
+`seed_version` — версия набора стартовых данных. После первого заполнения повторный сид
+пропускается, поэтому удалённые администратором элективы не возвращаются при рестарте.
+
 ## Индексы
 
 - `idx_submissions_campaign` — `(campaign_id, stream_id)`

@@ -106,6 +106,11 @@ CREATE TABLE IF NOT EXISTS import_batches (
     created_at   INTEGER NOT NULL DEFAULT (strftime('%s','now'))
 );
 
+CREATE TABLE IF NOT EXISTS app_meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_submissions_campaign
     ON submissions (campaign_id, stream_id);
 CREATE INDEX IF NOT EXISTS idx_priorities_elective

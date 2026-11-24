@@ -12,6 +12,7 @@ import aiosqlite
 log = logging.getLogger(__name__)
 
 SEED_FILE = Path(__file__).with_name("seed_electives.json")
+SEED_VERSION = "1"
 CAMPAIGN_DAYS = 14
 
 
@@ -116,7 +117,14 @@ async def _seed_campaign(db: aiosqlite.Connection) -> None:
 
 
 async def seed_database(db: aiosqlite.Connection) -> None:
-    """Идемпотентное заполнение: повторный запуск ничего не дублирует."""
+    """Стартовые данные применяются один раз, повторный запуск ничего не дублирует."""
+    async with db.execute(
+        "SELECT value FROM app_meta WHERE key = 'seed_version'"
+    ) as cur:
+        row = await cur.fetchone()
+    if row and row["value"] == SEED_VERSION:
+        return
+
     if not SEED_FILE.exists():
         log.warning("файл стартовых элективов не найден: %s", SEED_FILE)
         return
@@ -124,4 +132,9 @@ async def seed_database(db: aiosqlite.Connection) -> None:
     stream_ids = await _seed_streams(db, data)
     await _seed_electives(db, data, stream_ids)
     await _seed_campaign(db)
+    await db.execute(
+        "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('seed_version', ?)",
+        (SEED_VERSION,),
+    )
+    await db.commit()
     log.info("стартовые данные применены: потоков %s", len(stream_ids))
