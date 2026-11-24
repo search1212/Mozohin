@@ -1,15 +1,18 @@
-/* Главная страница: каталог, форма выбора и статус студента. */
+/* Главная страница: каталог с выбором приоритета, попап деталей и форма. */
 (() => {
     'use strict';
 
     const data = JSON.parse(document.getElementById('catalog-data').textContent);
     const byId = (id) => document.getElementById(id);
     const prioritySelects = [byId('p1'), byId('p2'), byId('p3')];
+    const modal = byId('elective-dialog');
 
     const state = {
         streamId: null,
         current: null,
         closed: !data.campaign || data.campaign.status !== 'open',
+        priorities: [null, null, null],
+        modalElectiveId: null,
     };
 
     const plural = (n, one, few, many) => {
@@ -33,7 +36,7 @@
             return;
         }
 
-        if (campaign.status === 'closed') {
+        if (campaign.status === 'closed' || state.closed) {
             banner.classList.add('banner-closed');
             target.append(`Кампания «${campaign.title}» закрыта. `);
             target.append('Выбор зафиксирован, распределение сформировано.');
@@ -94,12 +97,13 @@
     function onStreamChange() {
         const select = byId('stream');
         state.streamId = select.value ? Number(select.value) : null;
+        state.priorities = [null, null, null];
         const stream = data.streams.find((item) => item.id === state.streamId);
         byId('stream-hint').textContent = stream
             ? stream.title
             : 'Код группы: год поступления и программа.';
         renderCatalog();
-        fillPriorities();
+        syncPriorityUI();
     }
 
     /* ------------------------------------------------------------- каталог */
@@ -108,57 +112,75 @@
         return data.electives.filter((elective) => elective.stream_ids.includes(streamId));
     }
 
+    function findElective(electiveId) {
+        return data.electives.find((elective) => elective.id === electiveId) || null;
+    }
+
     function quotaFor(elective, streamId) {
         const entry = elective.stream_data[String(streamId)];
         if (!entry) return {limit: elective.capacity, enrolled: 0, remaining: elective.capacity};
         return entry;
     }
 
+    function priorityOf(electiveId) {
+        const index = state.priorities.indexOf(electiveId);
+        return index < 0 ? 0 : index + 1;
+    }
+
+    function makePriorityGroup(electiveId, className) {
+        const group = document.createElement('div');
+        group.className = `priority-group ${className || ''}`.trim();
+        for (let slot = 1; slot <= 3; slot += 1) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'priority-btn';
+            button.textContent = String(slot);
+            button.title = `${slot}-й приоритет`;
+            button.dataset.elective = String(electiveId);
+            button.dataset.priority = String(slot);
+            button.addEventListener('click', () => onPriorityClick(electiveId, slot));
+            group.append(button);
+        }
+        return group;
+    }
+
     function makeCard(elective) {
         const card = document.createElement('article');
         card.className = 'card elective';
+        card.dataset.elective = String(elective.id);
 
         const chips = document.createElement('div');
         chips.className = 'chips';
-        const chipOne = document.createElement('span');
-        chipOne.className = 'chip';
-        chipOne.textContent = 'Бакалавриат';
-        const chipTwo = document.createElement('span');
-        chipTwo.className = 'chip';
-        chipTwo.textContent = 'Электив';
-        chips.append(chipOne, chipTwo);
-        if (elective.teacher) {
-            const teacherChip = document.createElement('span');
-            teacherChip.className = 'chip chip-soft';
-            teacherChip.textContent = 'Практика';
-            chips.append(teacherChip);
-        }
+        ['Бакалавриат', 'Электив'].forEach((label) => {
+            const chip = document.createElement('span');
+            chip.className = 'chip';
+            chip.textContent = label;
+            chips.append(chip);
+        });
         card.append(chips);
 
         const title = document.createElement('h3');
         title.textContent = elective.title;
         card.append(title);
 
-        if (elective.teacher) {
-            const teacher = document.createElement('p');
-            teacher.className = 'meta';
-            const label = document.createElement('b');
-            label.textContent = 'Преподаватель: ';
-            teacher.append(label, elective.teacher);
-            card.append(teacher);
-        }
+        const teacher = document.createElement('p');
+        teacher.className = 'meta';
+        const teacherLabel = document.createElement('b');
+        teacherLabel.textContent = 'Преподаватель: ';
+        teacher.append(teacherLabel, elective.teacher || 'не указан');
+        card.append(teacher);
 
-        if (elective.short_description) {
-            const summary = document.createElement('p');
-            summary.className = 'summary';
-            summary.textContent = elective.short_description;
-            card.append(summary);
-        }
+        const summary = document.createElement('p');
+        summary.className = 'summary';
+        summary.textContent = elective.short_description;
+        card.append(summary);
 
         const quota = quotaFor(elective, state.streamId);
         const quotaBox = document.createElement('div');
         quotaBox.className = 'quota';
-        const percent = quota.limit ? Math.min(100, Math.round((quota.enrolled / quota.limit) * 100)) : 0;
+        const percent = quota.limit
+            ? Math.min(100, Math.round((quota.enrolled / quota.limit) * 100))
+            : 0;
         quotaBox.append(`Квота: ${quota.enrolled} / ${quota.limit} мест`);
         const progress = document.createElement('div');
         progress.className = 'progress';
@@ -169,29 +191,24 @@
         quotaBox.append(progress);
         card.append(quotaBox);
 
-        const toggle = document.createElement('button');
-        toggle.type = 'button';
-        toggle.className = 'btn btn-ghost btn-sm';
-        toggle.textContent = 'Подробнее';
-        card.append(toggle);
+        const footer = document.createElement('div');
+        footer.className = 'card-footer';
 
-        const details = document.createElement('div');
-        details.className = 'details';
-        details.hidden = true;
-        if (elective.description) {
-            details.append(elective.description);
-        }
-        if (elective.teacher_bio) {
-            const bioTitle = document.createElement('h4');
-            bioTitle.textContent = 'О преподавателе';
-            details.append(bioTitle, elective.teacher_bio);
-        }
-        card.append(details);
+        const picker = document.createElement('div');
+        picker.className = 'priority-picker';
+        const pickerLabel = document.createElement('span');
+        pickerLabel.className = 'priority-label';
+        pickerLabel.textContent = 'Приоритет';
+        picker.append(pickerLabel, makePriorityGroup(elective.id));
 
-        toggle.addEventListener('click', () => {
-            details.hidden = !details.hidden;
-            toggle.textContent = details.hidden ? 'Подробнее' : 'Свернуть';
-        });
+        const details = document.createElement('button');
+        details.type = 'button';
+        details.className = 'btn btn-ghost btn-sm';
+        details.textContent = 'Подробнее';
+        details.addEventListener('click', () => openElectiveModal(elective.id));
+
+        footer.append(picker, details);
+        card.append(footer);
 
         return card;
     }
@@ -215,27 +232,63 @@
         }
         empty.hidden = true;
         electives.forEach((elective) => grid.append(makeCard(elective)));
+        syncPriorityUI();
     }
 
     /* ------------------------------------------------------------- приоритеты */
 
-    function fillPriorities() {
-        prioritySelects.forEach((select) => {
-            select.textContent = '';
-            const placeholder = document.createElement('option');
-            placeholder.value = '';
-            placeholder.textContent = '— не выбран —';
-            select.append(placeholder);
-        });
-        refreshOptions();
+    function setPriority(electiveId, slot) {
+        if (!electiveId) return;
+        const index = slot - 1;
+        if (state.priorities[index] === electiveId) return;
+
+        const previousIndex = state.priorities.indexOf(electiveId);
+        const occupant = state.priorities[index];
+        state.priorities[index] = electiveId;
+        if (previousIndex >= 0 && previousIndex !== index) {
+            state.priorities[previousIndex] = occupant === electiveId ? null : occupant;
+        }
     }
 
-    function refreshOptions() {
+    function clearPriority(electiveId) {
+        const index = state.priorities.indexOf(electiveId);
+        if (index >= 0) state.priorities[index] = null;
+    }
+
+    function onPriorityClick(electiveId, slot) {
+        if (state.closed || !state.streamId) return;
+        if (state.priorities[slot - 1] === electiveId) {
+            clearPriority(electiveId);
+        } else {
+            setPriority(electiveId, slot);
+        }
+        syncPriorityUI();
+    }
+
+    function onSelectChange(index) {
+        const value = Number(prioritySelects[index].value || 0);
+        if (!value) {
+            state.priorities[index] = null;
+        } else {
+            setPriority(value, index + 1);
+        }
+        syncPriorityUI();
+    }
+
+    function renderPriorityButtons() {
+        document.querySelectorAll('.priority-btn').forEach((button) => {
+            const electiveId = Number(button.dataset.elective);
+            const slot = Number(button.dataset.priority);
+            const active = state.priorities[slot - 1] === electiveId;
+            button.classList.toggle('active', active);
+            button.setAttribute('aria-pressed', active ? 'true' : 'false');
+            button.disabled = state.closed || !state.streamId;
+        });
+    }
+
+    function renderPrioritySelects() {
         const electives = state.streamId ? electivesForStream(state.streamId) : [];
-        const chosen = prioritySelects.map((select) => select.value);
         prioritySelects.forEach((select, index) => {
-            const keep = select.value;
-            const keepText = select.options[select.selectedIndex]?.textContent;
             select.textContent = '';
             const placeholder = document.createElement('option');
             placeholder.value = '';
@@ -243,24 +296,91 @@
             select.append(placeholder);
 
             electives.forEach((elective) => {
-                const value = String(elective.id);
-                const used = chosen.some((item, position) => position !== index && item === value);
-                if (used) return;
                 const option = document.createElement('option');
-                option.value = value;
+                option.value = String(elective.id);
                 option.textContent = elective.title;
+                option.disabled = state.priorities.some(
+                    (item, position) => position !== index && item === elective.id
+                );
                 select.append(option);
             });
 
-            if (keep && Array.from(select.options).some((option) => option.value === keep)) {
-                select.value = keep;
-            } else if (keep && keepText) {
-                const own = document.createElement('option');
-                own.value = keep;
-                own.textContent = keepText;
-                select.append(own);
-                select.value = keep;
-            }
+            select.value = state.priorities[index] ? String(state.priorities[index]) : '';
+            select.disabled = state.closed || !state.streamId;
+        });
+    }
+
+    function syncPriorityUI() {
+        renderPriorityButtons();
+        renderPrioritySelects();
+        renderModalPriority();
+    }
+
+    /* ------------------------------------------------------------- попап */
+
+    function fillQuota(elective, container) {
+        const quota = quotaFor(elective, state.streamId);
+        container.textContent = `Квота: ${quota.enrolled} / ${quota.limit} мест`;
+        const progress = document.createElement('div');
+        progress.className = 'progress';
+        const bar = document.createElement('div');
+        bar.className = 'bar' + (quota.enrolled >= quota.limit ? ' full' : '');
+        const percent = quota.limit
+            ? Math.min(100, Math.round((quota.enrolled / quota.limit) * 100))
+            : 0;
+        bar.style.width = `${percent}%`;
+        progress.append(bar);
+        container.append(progress);
+    }
+
+    function openElectiveModal(electiveId) {
+        const elective = findElective(electiveId);
+        if (!elective) return;
+        state.modalElectiveId = electiveId;
+
+        const chipsBox = byId('modal-chips');
+        chipsBox.textContent = '';
+        ['Бакалавриат', 'Электив'].forEach((label) => {
+            const chip = document.createElement('span');
+            chip.className = 'chip';
+            chip.textContent = label;
+            chipsBox.append(chip);
+        });
+
+        byId('modal-title').textContent = elective.title;
+
+        const teacher = byId('modal-teacher');
+        teacher.textContent = elective.teacher
+            ? `Преподаватель: ${elective.teacher}`
+            : 'Преподаватель не указан';
+
+        fillQuota(elective, byId('modal-quota'));
+        byId('modal-description').textContent = elective.description || elective.short_description;
+
+        const bioWrap = byId('modal-bio-wrap');
+        if (elective.teacher_bio) {
+            bioWrap.hidden = false;
+            byId('modal-bio').textContent = elective.teacher_bio;
+        } else {
+            bioWrap.hidden = true;
+        }
+
+        const group = byId('modal-priorities');
+        group.textContent = '';
+        group.append(makePriorityGroup(elective.id, 'modal-group'));
+
+        renderModalPriority();
+        modal.showModal();
+    }
+
+    function renderModalPriority() {
+        const group = byId('modal-priorities');
+        if (!group || !state.modalElectiveId) return;
+        group.querySelectorAll('.priority-btn').forEach((button) => {
+            const slot = Number(button.dataset.priority);
+            const active = state.priorities[slot - 1] === state.modalElectiveId;
+            button.classList.toggle('active', active);
+            button.disabled = state.closed || !state.streamId;
         });
     }
 
@@ -276,7 +396,7 @@
         box.hidden = false;
 
         const title = document.createElement('strong');
-        title.textContent = state.current.priorities.length ? 'Ваш выбор' : 'Заявка';
+        title.textContent = 'Ваш выбор';
         box.append(title);
 
         const list = document.createElement('ol');
@@ -296,12 +416,13 @@
         box.append(note);
     }
 
+    /* ------------------------------------------------------------- блокировки */
+
     function lockForm(closed) {
         const hasSubmission = Boolean(state.current);
         byId('stream').disabled = closed || hasSubmission;
         byId('full_name').disabled = closed || hasSubmission;
         byId('terms').disabled = closed;
-        prioritySelects.forEach((select) => { select.disabled = closed; });
         byId('submit').disabled = closed;
         if (closed) {
             byId('submit').textContent = 'Выбор зафиксирован';
@@ -310,11 +431,13 @@
                 ? 'Изменить выбор'
                 : 'Подтвердить и отправить выбор';
         }
+        syncPriorityUI();
     }
 
     function setClosed() {
         state.closed = true;
         lockForm(true);
+        renderBanner();
         renderCurrent();
         loadResult();
     }
@@ -341,7 +464,7 @@
 
         const streamId = Number(byId('stream').value || 0);
         const fullName = byId('full_name').value.trim();
-        const priorities = prioritySelects.map((select) => Number(select.value || 0));
+        const priorities = state.priorities.slice();
 
         if (!streamId) {
             error.textContent = 'Выберите группу';
@@ -351,7 +474,7 @@
             error.textContent = 'Укажите ФИО полностью';
             return;
         }
-        if (priorities.some((id) => !id) || new Set(priorities).size !== 3) {
+        if (priorities.some((item) => item === null) || new Set(priorities).size !== 3) {
             error.textContent = 'Нужно выбрать 3 разных электива';
             return;
         }
@@ -387,46 +510,38 @@
         }
     }
 
+    function applySubmission(submission) {
+        state.current = submission;
+        state.priorities = [null, null, null];
+        submission.priorities.forEach((item, index) => {
+            if (index < 3) state.priorities[index] = item.elective_id;
+        });
+
+        const streamSelect = byId('stream');
+        const streamId = String(submission.stream.id);
+        if (Array.from(streamSelect.options).some((option) => option.value === streamId)) {
+            streamSelect.value = streamId;
+        }
+        state.streamId = submission.stream.id;
+        byId('full_name').value = submission.full_name;
+
+        renderCatalog();
+        syncPriorityUI();
+        renderCurrent();
+        lockForm(state.closed);
+    }
+
     async function loadExisting() {
         try {
             const response = await fetch('/api/submissions/me');
             if (response.status === 404) return;
             const payload = await response.json().catch(() => ({}));
             if (!payload.submission) return;
-
-            state.current = payload.submission;
-            const streamSelect = byId('stream');
-            const streamId = String(payload.submission.stream.id);
-            if (Array.from(streamSelect.options).some((option) => option.value === streamId)) {
-                streamSelect.value = streamId;
-            }
-            state.streamId = payload.submission.stream.id;
-            byId('full_name').value = payload.submission.full_name;
-            renderCatalog();
-
-            fillPriorities();
-            payload.submission.priorities.forEach((item, index) => {
-                const select = prioritySelects[index];
-                if (!select) return;
-                const value = String(item.elective_id);
-                if (!Array.from(select.options).some((option) => option.value === value)) {
-                    const option = document.createElement('option');
-                    option.value = value;
-                    option.textContent = item.title;
-                    select.append(option);
-                }
-                select.value = value;
-            });
-
-            renderCurrent();
-            lockForm(state.closed);
-            if (payload.campaign_closed || state.closed) {
-                state.closed = true;
-                lockForm(true);
-                loadResult();
-            }
+            if (payload.campaign_closed || state.closed) state.closed = true;
+            applySubmission(payload.submission);
+            if (state.closed) loadResult();
         } catch (exc) {
-            /* молча: форма остаётся пустой */
+            /* форма остаётся пустой */
         }
     }
 
@@ -472,18 +587,21 @@
 
     function attach() {
         byId('stream').addEventListener('change', onStreamChange);
-        prioritySelects.forEach((select) => select.addEventListener('change', refreshOptions));
+        prioritySelects.forEach((select, index) => {
+            select.addEventListener('change', () => onSelectChange(index));
+        });
         byId('submit').addEventListener('click', saveChoice);
+        byId('modal-close').addEventListener('click', () => modal.close());
+        byId('modal-x').addEventListener('click', () => modal.close());
+        modal.addEventListener('close', () => { state.modalElectiveId = null; });
         setInterval(updateCountdown, 30000);
     }
 
     fillStreams();
     attach();
     renderBanner();
-    fillPriorities();
+    syncPriorityUI();
     renderCatalog();
-    if (state.closed) {
-        lockForm(true);
-    }
+    if (state.closed) lockForm(true);
     loadExisting();
 })();

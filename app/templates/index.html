@@ -18,9 +18,10 @@
     </section>
 
     <aside class="form-panel">
+        <h1 class="section-title">Форма записи</h1>
+
         <div class="card" id="form-card">
-            <h2>Форма записи студента</h2>
-            <p class="meta">Шаг 1. Данные студента</p>
+            <p class="form-step">Шаг 1. Данные студента</p>
 
             <div class="field">
                 <label for="stream">Учебная группа</label>
@@ -33,7 +34,10 @@
                 <input id="full_name" type="text" placeholder="Иванов Иван Иванович" autocomplete="name">
             </div>
 
-            <p class="form-step">Шаг 2. Расстановка приоритетов</p>
+            <p class="form-step">Шаг 2. Приоритеты</p>
+            <p class="field-hint" style="margin-top:-4px;">
+                Основной способ — кнопки 1, 2, 3 на карточках. Списки ниже повторяют тот же выбор.
+            </p>
 
             <div class="field">
                 <label for="p1">1-й приоритет (основной)</label>
@@ -60,9 +64,41 @@
             <div class="selected" id="current-selection" hidden></div>
         </div>
 
-        <div class="card" id="result-card" hidden></div>
+        <div class="card result-card" id="result-card" hidden></div>
     </aside>
 </div>
+
+<dialog class="dialog dialog-wide" id="elective-dialog">
+    <div class="dialog-body">
+        <div class="dialog-head">
+            <div class="chips" id="modal-chips"></div>
+            <button class="close-x" type="button" id="modal-x">×</button>
+        </div>
+
+        <h2 id="modal-title"></h2>
+
+        <div class="modal-scroll">
+            <p class="meta" id="modal-teacher"></p>
+
+            <div class="quota modal-quota" id="modal-quota"></div>
+
+            <div class="modal-description" id="modal-description"></div>
+
+            <div id="modal-bio-wrap" hidden>
+                <h4 class="modal-subtitle">О преподавателе</h4>
+                <p class="modal-bio" id="modal-bio"></p>
+            </div>
+        </div>
+
+        <div class="modal-actions">
+            <div class="priority-pick">
+                <span class="priority-label">Поставить приоритет:</span>
+                <div class="priority-group" id="modal-priorities"></div>
+            </div>
+            <button class="btn btn-ghost" type="button" id="modal-close">Закрыть</button>
+        </div>
+    </div>
+</dialog>
 {% endblock %}
 
 {% block scripts %}
