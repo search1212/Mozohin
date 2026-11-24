@@ -1,0 +1,631 @@
+"""Репозиторий: все SQL-запросы приложения живут здесь."""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
+from typing import Any
+
+import aiosqlite
+
+log = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def _transaction(db: aiosqlite.Connection) -> AsyncIterator[None]:
+    """Явная транзакция: закрывает неявную, откатывает при ошибке."""
+    await db.commit()
+    await db.execute("BEGIN")
+    try:
+        yield
+    except BaseException:
+        await db.rollback()
+        raise
+    await db.commit()
+
+
+def now() -> int:
+    """Текущее время в Unix-секундах."""
+    return int(time.time())
+
+
+def _rows(rows: Sequence[aiosqlite.Row]) -> list[dict[str, Any]]:
+    return [dict(row) for row in rows]
+
+
+# --------------------------------------------------------------------------- потоки
+
+
+async def list_streams(db: aiosqlite.Connection, *, active_only: bool = False) -> list[dict]:
+    sql = "SELECT * FROM streams"
+    params: tuple[Any, ...] = ()
+    if active_only:
+        sql += " WHERE is_active = 1"
+    sql += " ORDER BY entry_year DESC, code"
+    async with db.execute(sql, params) as cur:
+        return _rows(await cur.fetchall())
+
+
+async def get_stream(db: aiosqlite.Connection, stream_id: int) -> dict | None:
+    async with db.execute("SELECT * FROM streams WHERE id = ?", (stream_id,)) as cur:
+        row = await cur.fetchone()
+    return dict(row) if row else None
+
+
+async def get_stream_by_code(db: aiosqlite.Connection, code: str) -> dict | None:
+    async with db.execute("SELECT * FROM streams WHERE code = ?", (code,)) as cur:
+        row = await cur.fetchone()
+    return dict(row) if row else None
+
+
+async def create_stream(
+    db: aiosqlite.Connection,
+    *,
+    code: str,
+    entry_year: int,
+    program: str,
+    title: str = "",
+    is_active: bool = True,
+) -> int:
+    cur = await db.execute(
+        """
+        INSERT INTO streams (code, entry_year, program, title, is_active)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        (code, entry_year, program, title, int(is_active)),
+    )
+    await db.commit()
+    return int(cur.lastrowid or 0)
+
+
+async def update_stream(db: aiosqlite.Connection, stream_id: int, fields: dict) -> None:
+    allowed = {"code", "entry_year", "program", "title", "is_active"}
+    data = {k: v for k, v in fields.items() if k in allowed}
+    if not data:
+        return
+    assignments = ", ".join(f"{key} = ?" for key in data)
+    await db.execute(
+        f"UPDATE streams SET {assignments} WHERE id = ?",  # noqa: S608 — имена колонок из whitelist
+        (*data.values(), stream_id),
+    )
+    await db.commit()
+
+
+async def delete_stream(db: aiosqlite.Connection, stream_id: int) -> None:
+    await db.execute("DELETE FROM streams WHERE id = ?", (stream_id,))
+    await db.commit()
+
+
+async def stream_submissions_count(db: aiosqlite.Connection, stream_id: int) -> int:
+    async with db.execute(
+        "SELECT COUNT(*) AS c FROM submissions WHERE stream_id = ?", (stream_id,)
+    ) as cur:
+        row = await cur.fetchone()
+    return int(row["c"]) if row else 0
+
+
+# --------------------------------------------------------------------------- элективы
+
+
+async def list_electives(db: aiosqlite.Connection, *, active_only: bool = False) -> list[dict]:
+    sql = "SELECT * FROM electives"
+    if active_only:
+        sql += " WHERE is_active = 1"
+    sql += " ORDER BY sort_order, id"
+    async with db.execute(sql) as cur:
+        electives = _rows(await cur.fetchall())
+
+    async with db.execute(
+        """
+        SELECT es.elective_id, es.stream_id, es.capacity, s.code, s.title
+        FROM elective_streams es
+        JOIN streams s ON s.id = es.stream_id
+        """
+    ) as cur:
+        links = _rows(await cur.fetchall())
+
+    async with db.execute(
+        """
+        SELECT elective_id, COUNT(*) AS enrolled
+        FROM assignments
+        WHERE status = 'assigned'
+        GROUP BY elective_id
+        """
+    ) as cur:
+        enrolled = {row["elective_id"]: row["enrolled"] for row in await cur.fetchall()}
+
+    by_elective: dict[int, list[dict]] = {}
+    for link in links:
+        by_elective.setdefault(link["elective_id"], []).append(link)
+
+    for elective in electives:
+        elective["streams"] = by_elective.get(elective["id"], [])
+        elective["enrolled"] = int(enrolled.get(elective["id"], 0))
+    return electives
+
+
+async def get_elective(db: aiosqlite.Connection, elective_id: int) -> dict | None:
+    async with db.execute("SELECT * FROM electives WHERE id = ?", (elective_id,)) as cur:
+        row = await cur.fetchone()
+    if not row:
+        return None
+    elective = dict(row)
+    async with db.execute(
+        """
+        SELECT es.stream_id, es.capacity, s.code, s.title
+        FROM elective_streams es
+        JOIN streams s ON s.id = es.stream_id
+        WHERE es.elective_id = ?
+        """,
+        (elective_id,),
+    ) as cur:
+        elective["streams"] = _rows(await cur.fetchall())
+    return elective
+
+
+ELECTIVE_FIELDS = (
+    "title",
+    "short_description",
+    "description",
+    "teacher",
+    "teacher_bio",
+    "capacity",
+    "min_capacity",
+    "is_active",
+    "notes",
+    "sort_order",
+)
+
+
+async def create_elective(db: aiosqlite.Connection, fields: dict) -> int:
+    data = {key: fields[key] for key in ELECTIVE_FIELDS if key in fields}
+    columns = ", ".join(data)
+    placeholders = ", ".join("?" for _ in data)
+    cur = await db.execute(
+        f"INSERT INTO electives ({columns}) VALUES ({placeholders})",  # noqa: S608
+        tuple(data.values()),
+    )
+    await db.commit()
+    return int(cur.lastrowid or 0)
+
+
+async def update_elective(db: aiosqlite.Connection, elective_id: int, fields: dict) -> None:
+    data = {k: v for k, v in fields.items() if k in ELECTIVE_FIELDS}
+    if not data:
+        return
+    assignments = ", ".join(f"{key} = ?" for key in data)
+    await db.execute(
+        f"UPDATE electives SET {assignments} WHERE id = ?",  # noqa: S608
+        (*data.values(), elective_id),
+    )
+    await db.commit()
+
+
+async def delete_elective(db: aiosqlite.Connection, elective_id: int) -> None:
+    await db.execute("DELETE FROM electives WHERE id = ?", (elective_id,))
+    await db.commit()
+
+
+async def elective_assignments_count(db: aiosqlite.Connection, elective_id: int) -> int:
+    async with db.execute(
+        "SELECT COUNT(*) AS c FROM assignments WHERE elective_id = ?", (elective_id,)
+    ) as cur:
+        row = await cur.fetchone()
+    return int(row["c"]) if row else 0
+
+
+async def set_elective_streams(
+    db: aiosqlite.Connection, elective_id: int, links: list[dict]
+) -> None:
+    """Полностью заменяет привязки электива к потокам."""
+    async with _transaction(db):
+        await db.execute("DELETE FROM elective_streams WHERE elective_id = ?", (elective_id,))
+        await db.executemany(
+            "INSERT INTO elective_streams (elective_id, stream_id, capacity) VALUES (?, ?, ?)",
+            [(elective_id, int(link["stream_id"]), link.get("capacity")) for link in links],
+        )
+
+
+async def electives_for_stream(
+    db: aiosqlite.Connection, stream_id: int, *, active_only: bool = True
+) -> list[dict]:
+    """Элективы, доступные потоку, с эффективной вместимостью и занятостью."""
+    sql = """
+        SELECT e.*, es.capacity AS stream_capacity
+        FROM elective_streams es
+        JOIN electives e ON e.id = es.elective_id
+        WHERE es.stream_id = ?
+    """
+    if active_only:
+        sql += " AND e.is_active = 1"
+    sql += " ORDER BY e.sort_order, e.id"
+    async with db.execute(sql, (stream_id,)) as cur:
+        electives = _rows(await cur.fetchall())
+
+    for elective in electives:
+        scope = elective["stream_capacity"] is not None
+        limit = elective["stream_capacity"] if scope else elective["capacity"]
+        if scope:
+            async with db.execute(
+                """
+                SELECT COUNT(*) AS c
+                FROM assignments a
+                JOIN submissions s ON s.id = a.submission_id
+                WHERE a.elective_id = ? AND a.status = 'assigned' AND s.stream_id = ?
+                """,
+                (elective["id"], stream_id),
+            ) as cur:
+                row = await cur.fetchone()
+        else:
+            async with db.execute(
+                """
+                SELECT COUNT(*) AS c FROM assignments
+                WHERE elective_id = ? AND status = 'assigned'
+                """,
+                (elective["id"],),
+            ) as cur:
+                row = await cur.fetchone()
+        elective["enrolled"] = int(row["c"]) if row else 0
+        elective["limit"] = int(limit)
+        elective["stream_scoped"] = scope
+    return electives
+
+
+async def capacity_info(
+    db: aiosqlite.Connection, elective_id: int, stream_id: int
+) -> tuple[int, bool] | None:
+    """Возвращает (лимит, ограничен_ли_потоком) или None, если электив недоступен."""
+    async with db.execute(
+        """
+        SELECT e.capacity AS elective_capacity, es.capacity AS stream_capacity
+        FROM electives e
+        LEFT JOIN elective_streams es ON es.elective_id = e.id AND es.stream_id = ?
+        WHERE e.id = ?
+        """,
+        (stream_id, elective_id),
+    ) as cur:
+        row = await cur.fetchone()
+    if not row or row["stream_capacity"] is None and row["elective_capacity"] is None:
+        return None
+    if row["stream_capacity"] is not None:
+        return int(row["stream_capacity"]), True
+    return int(row["elective_capacity"]), False
+
+
+async def enrolled_for(
+    db: aiosqlite.Connection,
+    campaign_id: int,
+    elective_id: int,
+    *,
+    stream_id: int | None = None,
+) -> int:
+    """Сколько мест занято: при stream_id — внутри потока, иначе по всем."""
+    sql = """
+        SELECT COUNT(*) AS c
+        FROM assignments a
+        JOIN submissions s ON s.id = a.submission_id
+        WHERE a.campaign_id = ? AND a.elective_id = ? AND a.status = 'assigned'
+    """
+    params: list[Any] = [campaign_id, elective_id]
+    if stream_id is not None:
+        sql += " AND s.stream_id = ?"
+        params.append(stream_id)
+    async with db.execute(sql, tuple(params)) as cur:
+        row = await cur.fetchone()
+    return int(row["c"]) if row else 0
+
+
+# --------------------------------------------------------------------------- кампании
+
+
+async def list_campaigns(db: aiosqlite.Connection) -> list[dict]:
+    async with db.execute(
+        """
+        SELECT c.*,
+               (SELECT COUNT(*) FROM submissions s WHERE s.campaign_id = c.id) AS submissions
+        FROM campaigns c
+        ORDER BY c.id DESC
+        """
+    ) as cur:
+        return _rows(await cur.fetchall())
+
+
+async def get_campaign(db: aiosqlite.Connection, campaign_id: int) -> dict | None:
+    async with db.execute("SELECT * FROM campaigns WHERE id = ?", (campaign_id,)) as cur:
+        row = await cur.fetchone()
+    return dict(row) if row else None
+
+
+async def latest_campaign(db: aiosqlite.Connection) -> dict | None:
+    async with db.execute("SELECT * FROM campaigns ORDER BY id DESC LIMIT 1") as cur:
+        row = await cur.fetchone()
+    return dict(row) if row else None
+
+
+async def create_campaign(
+    db: aiosqlite.Connection, *, title: str, opens_at: int, closes_at: int, status: str = "draft"
+) -> int:
+    cur = await db.execute(
+        "INSERT INTO campaigns (title, opens_at, closes_at, status) VALUES (?, ?, ?, ?)",
+        (title, opens_at, closes_at, status),
+    )
+    await db.commit()
+    return int(cur.lastrowid or 0)
+
+
+async def update_campaign_status(
+    db: aiosqlite.Connection, campaign_id: int, status: str, closed_at: int | None = None
+) -> None:
+    await db.execute(
+        "UPDATE campaigns SET status = ?, closed_at = ? WHERE id = ?",
+        (status, closed_at, campaign_id),
+    )
+    await db.commit()
+
+
+async def campaign_submissions_count(db: aiosqlite.Connection, campaign_id: int) -> int:
+    async with db.execute(
+        "SELECT COUNT(*) AS c FROM submissions WHERE campaign_id = ?", (campaign_id,)
+    ) as cur:
+        row = await cur.fetchone()
+    return int(row["c"]) if row else 0
+
+
+# --------------------------------------------------------------------------- заявки
+
+
+async def upsert_submission(
+    db: aiosqlite.Connection,
+    *,
+    campaign_id: int,
+    stream_id: int,
+    full_name: str,
+    normalized_name: str,
+) -> tuple[int, bool]:
+    """Создаёт или обновляет заявку. Возвращает (id, создана_ли)."""
+    async with db.execute(
+        """
+        SELECT id FROM submissions
+        WHERE campaign_id = ? AND stream_id = ? AND normalized_name = ?
+        """,
+        (campaign_id, stream_id, normalized_name),
+    ) as cur:
+        row = await cur.fetchone()
+    if row:
+        submission_id = int(row["id"])
+        await db.execute(
+            "UPDATE submissions SET full_name = ?, updated_at = ? WHERE id = ?",
+            (full_name, now(), submission_id),
+        )
+        await db.commit()
+        return submission_id, False
+
+    cur = await db.execute(
+        """
+        INSERT INTO submissions (campaign_id, stream_id, full_name, normalized_name)
+        VALUES (?, ?, ?, ?)
+        """,
+        (campaign_id, stream_id, full_name, normalized_name),
+    )
+    await db.commit()
+    return int(cur.lastrowid or 0), True
+
+
+async def get_submission(db: aiosqlite.Connection, submission_id: int) -> dict | None:
+    async with db.execute(
+        """
+        SELECT s.*, st.code AS stream_code, st.title AS stream_title
+        FROM submissions s
+        JOIN streams st ON st.id = s.stream_id
+        WHERE s.id = ?
+        """,
+        (submission_id,),
+    ) as cur:
+        row = await cur.fetchone()
+    return dict(row) if row else None
+
+
+async def list_submissions(db: aiosqlite.Connection, campaign_id: int) -> list[dict]:
+    async with db.execute(
+        """
+        SELECT s.*, st.code AS stream_code, st.title AS stream_title
+        FROM submissions s
+        JOIN streams st ON st.id = s.stream_id
+        WHERE s.campaign_id = ?
+        ORDER BY s.created_at, s.id
+        """,
+        (campaign_id,),
+    ) as cur:
+        return _rows(await cur.fetchall())
+
+
+async def set_priorities(
+    db: aiosqlite.Connection, submission_id: int, elective_ids: Sequence[int]
+) -> None:
+    async with _transaction(db):
+        await db.execute("DELETE FROM priorities WHERE submission_id = ?", (submission_id,))
+        await db.executemany(
+            "INSERT INTO priorities (submission_id, elective_id, priority) VALUES (?, ?, ?)",
+            [
+                (submission_id, elective_id, index + 1)
+                for index, elective_id in enumerate(elective_ids)
+            ],
+        )
+        await db.execute(
+            "UPDATE submissions SET updated_at = ? WHERE id = ?", (now(), submission_id)
+        )
+
+
+async def get_priorities(db: aiosqlite.Connection, submission_id: int) -> list[dict]:
+    async with db.execute(
+        """
+        SELECT p.priority, p.elective_id, e.title
+        FROM priorities p
+        JOIN electives e ON e.id = p.elective_id
+        WHERE p.submission_id = ?
+        ORDER BY p.priority
+        """,
+        (submission_id,),
+    ) as cur:
+        return _rows(await cur.fetchall())
+
+
+async def campaign_priorities(db: aiosqlite.Connection, campaign_id: int) -> list[dict]:
+    """Все приоритеты кампании одним запросом — для распределения и статистики."""
+    async with db.execute(
+        """
+        SELECT p.submission_id, p.priority, p.elective_id, e.title
+        FROM priorities p
+        JOIN submissions s ON s.id = p.submission_id
+        JOIN electives e ON e.id = p.elective_id
+        WHERE s.campaign_id = ?
+        ORDER BY p.submission_id, p.priority
+        """,
+        (campaign_id,),
+    ) as cur:
+        return _rows(await cur.fetchall())
+
+
+async def submission_payload(db: aiosqlite.Connection, submission_id: int) -> dict | None:
+    submission = await get_submission(db, submission_id)
+    if not submission:
+        return None
+    submission["priorities"] = await get_priorities(db, submission_id)
+    return submission
+
+
+# --------------------------------------------------------------------------- результаты
+
+
+async def clear_assignments(
+    db: aiosqlite.Connection, campaign_id: int, *, keep_manual: bool = True
+) -> None:
+    if keep_manual:
+        await db.execute(
+            "DELETE FROM assignments WHERE campaign_id = ? AND is_manual = 0", (campaign_id,)
+        )
+    else:
+        await db.execute("DELETE FROM assignments WHERE campaign_id = ?", (campaign_id,))
+    await db.commit()
+
+
+async def list_assignments(db: aiosqlite.Connection, campaign_id: int) -> list[dict]:
+    async with db.execute(
+        """
+        SELECT a.*, s.full_name, s.stream_id, st.code AS stream_code, e.title AS elective_title
+        FROM assignments a
+        JOIN submissions s ON s.id = a.submission_id
+        JOIN streams st ON st.id = s.stream_id
+        LEFT JOIN electives e ON e.id = a.elective_id
+        WHERE a.campaign_id = ?
+        ORDER BY a.id
+        """,
+        (campaign_id,),
+    ) as cur:
+        return _rows(await cur.fetchall())
+
+
+async def get_assignment(db: aiosqlite.Connection, submission_id: int) -> dict | None:
+    async with db.execute(
+        "SELECT * FROM assignments WHERE submission_id = ?", (submission_id,)
+    ) as cur:
+        row = await cur.fetchone()
+    return dict(row) if row else None
+
+
+async def upsert_assignment(
+    db: aiosqlite.Connection,
+    *,
+    campaign_id: int,
+    submission_id: int,
+    elective_id: int | None,
+    priority: int | None,
+    status: str = "assigned",
+    is_manual: bool = False,
+) -> None:
+    await db.execute(
+        """
+        INSERT INTO assignments
+            (campaign_id, submission_id, elective_id, priority, status, is_manual)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT (submission_id) DO UPDATE SET
+            campaign_id = excluded.campaign_id,
+            elective_id = excluded.elective_id,
+            priority    = excluded.priority,
+            status      = excluded.status,
+            is_manual   = excluded.is_manual
+        """,
+        (campaign_id, submission_id, elective_id, priority, status, int(is_manual)),
+    )
+    await db.commit()
+
+
+async def delete_assignment(db: aiosqlite.Connection, submission_id: int) -> None:
+    await db.execute("DELETE FROM assignments WHERE submission_id = ?", (submission_id,))
+    await db.commit()
+
+
+async def manual_assignment_counts(
+    db: aiosqlite.Connection, campaign_id: int
+) -> dict[tuple[int, int], int]:
+    """Занятые ручные места: ключ (elective_id, stream_id)."""
+    async with db.execute(
+        """
+        SELECT a.elective_id, s.stream_id, COUNT(*) AS c
+        FROM assignments a
+        JOIN submissions s ON s.id = a.submission_id
+        WHERE a.campaign_id = ? AND a.is_manual = 1 AND a.status = 'assigned'
+        GROUP BY a.elective_id, s.stream_id
+        """,
+        (campaign_id,),
+    ) as cur:
+        rows = _rows(await cur.fetchall())
+    return {(int(row["elective_id"]), int(row["stream_id"])): int(row["c"]) for row in rows}
+
+
+# --------------------------------------------------------------------------- журналы
+
+
+async def save_distribution_run(db: aiosqlite.Connection, campaign_id: int, summary: dict) -> int:
+    cur = await db.execute(
+        "INSERT INTO distribution_runs (campaign_id, summary) VALUES (?, ?)",
+        (campaign_id, json.dumps(summary, ensure_ascii=False)),
+    )
+    await db.commit()
+    return int(cur.lastrowid or 0)
+
+
+async def latest_distribution_run(db: aiosqlite.Connection, campaign_id: int) -> dict | None:
+    async with db.execute(
+        "SELECT * FROM distribution_runs WHERE campaign_id = ? ORDER BY id DESC LIMIT 1",
+        (campaign_id,),
+    ) as cur:
+        row = await cur.fetchone()
+    if not row:
+        return None
+    data = dict(row)
+    data["summary"] = json.loads(data["summary"])
+    return data
+
+
+async def save_import_batch(
+    db: aiosqlite.Connection, *, source_text: str, model: str, raw_response: str
+) -> int:
+    cur = await db.execute(
+        """
+        INSERT INTO import_batches (source_text, model, raw_response)
+        VALUES (?, ?, ?)
+        """,
+        (source_text, model, raw_response),
+    )
+    await db.commit()
+    return int(cur.lastrowid or 0)
+
+
+async def get_import_batch(db: aiosqlite.Connection, batch_id: int) -> dict | None:
+    async with db.execute("SELECT * FROM import_batches WHERE id = ?", (batch_id,)) as cur:
+        row = await cur.fetchone()
+    return dict(row) if row else None
