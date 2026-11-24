@@ -1,0 +1,153 @@
+"""Публичные страницы и API для студентов."""
+
+from __future__ import annotations
+
+import logging
+from typing import Annotated
+
+import aiosqlite
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import HTMLResponse
+
+from app.api.deps import get_db
+from app.api.schemas import PrioritiesIn, SubmissionIn
+from app.config import settings
+from app.db import repo
+from app.services import campaigns
+from app.services import electives as electives_service
+from app.services import streams as streams_service
+from app.services import submissions as submissions_service
+from app.services.auth import STUDENT_COOKIE, student_id, student_token
+from app.templating import templates
+
+log = logging.getLogger(__name__)
+
+router = APIRouter()
+Db = Annotated[aiosqlite.Connection, Depends(get_db)]
+
+COOKIE_MAX_AGE = 30 * 86400
+
+
+async def build_catalog(db: aiosqlite.Connection) -> dict:
+    """Каталог для главной: кампания, потоки и элективы с квотами по потокам."""
+    campaign = await campaigns.get_current(db)
+    streams = await streams_service.list_streams(db, active_only=True)
+
+    merged: dict[int, dict] = {}
+    for stream in streams:
+        stream_id = int(stream["id"])
+        for elective in await electives_service.catalog_for_stream(db, stream_id):
+            elective_id = int(elective["id"])
+            entry = merged.get(elective_id)
+            if entry is None:
+                entry = {
+                    "id": elective_id,
+                    "title": elective["title"],
+                    "short_description": elective["short_description"],
+                    "description": elective["description"],
+                    "teacher": elective["teacher"],
+                    "teacher_bio": elective["teacher_bio"],
+                    "capacity": int(elective["capacity"]),
+                    "min_capacity": int(elective["min_capacity"]),
+                    "stream_ids": [],
+                    "stream_data": {},
+                }
+                merged[elective_id] = entry
+            entry["stream_ids"].append(stream_id)
+            entry["stream_data"][str(stream_id)] = {
+                "limit": int(elective["limit"]),
+                "enrolled": int(elective["enrolled"]),
+                "remaining": int(elective["remaining"]),
+            }
+
+    return {
+        "campaign": campaign,
+        "max_choices": settings.max_choices,
+        "streams": [
+            {key: stream[key] for key in ("id", "code", "title", "course", "label")}
+            for stream in streams
+        ],
+        "electives": sorted(merged.values(), key=lambda item: item["id"]),
+    }
+
+
+@router.get("/", response_class=HTMLResponse)
+async def index(request: Request, db: Db) -> Response:
+    catalog = await build_catalog(db)
+    return templates.TemplateResponse(
+        request,
+        "index.html",
+        {
+            "app_title": settings.app_title,
+            "catalog": catalog,
+            "max_choices": settings.max_choices,
+        },
+    )
+
+
+@router.get("/api/catalog")
+async def api_catalog(db: Db) -> dict:
+    return await build_catalog(db)
+
+
+@router.post("/api/submissions")
+async def create_submission(payload: SubmissionIn, response: Response, db: Db) -> dict:
+    submission, created = await submissions_service.submit(
+        db,
+        stream_id=payload.stream_id,
+        full_name=payload.full_name,
+        elective_ids=payload.priorities,
+    )
+    response.set_cookie(
+        STUDENT_COOKIE,
+        student_token(submission["id"]),
+        max_age=COOKIE_MAX_AGE,
+        httponly=True,
+        samesite="lax",
+    )
+    response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
+    return {"submission": submission}
+
+
+@router.get("/api/submissions/me")
+async def my_submission(request: Request, response: Response, db: Db) -> dict:
+    submission_id = student_id(request.cookies.get(STUDENT_COOKIE))
+    if not submission_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="submission_not_found")
+
+    submission = await submissions_service.get_for_student(db, submission_id)
+    if not submission:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="submission_not_found")
+
+    campaign = await campaigns.get_current(db)
+    closed = campaign is None or campaign["status"] != "open"
+    if closed:
+        response.status_code = status.HTTP_409_CONFLICT
+    return {"submission": submission, "campaign_closed": closed}
+
+
+@router.put("/api/submissions/me")
+async def update_my_submission(payload: PrioritiesIn, request: Request, db: Db) -> dict:
+    submission_id = student_id(request.cookies.get(STUDENT_COOKIE))
+    if not submission_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="submission_not_found")
+    submission = await submissions_service.update_priorities(db, submission_id, payload.priorities)
+    return {"submission": submission}
+
+
+@router.get("/api/result/me")
+async def my_result(request: Request, db: Db) -> dict:
+    submission_id = student_id(request.cookies.get(STUDENT_COOKIE))
+    if not submission_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="result_not_found")
+    result = await submissions_service.student_result(db, submission_id)
+    if not result:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="result_not_found")
+    submission = await repo.get_submission(db, submission_id)
+    return {
+        "result": result,
+        "submission": {
+            "full_name": submission["full_name"] if submission else "",
+            "stream_code": submission["stream_code"] if submission else "",
+        },
+    }
