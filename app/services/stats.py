@@ -56,7 +56,7 @@ async def build_stats(db: aiosqlite.Connection, campaign_id: int) -> dict:
     elective_rows: list[dict] = []
     for elective in electives:
         assigned = [row for row in assignments if row["elective_id"] == elective["id"]]
-        if not assigned and not elective["streams"]:
+        if not assigned and (not elective["streams"] or not elective["is_active"]):
             continue
         by_priority = {1: 0, 2: 0, 3: 0}
         students: list[dict] = []

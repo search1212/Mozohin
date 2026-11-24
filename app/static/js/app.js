@@ -48,7 +48,7 @@
         strong.append(timer);
         target.append(strong);
         target.append(
-            ` Внимание: каждый студент должен выбрать ровно ${data.max_choices} ` +
+            `. Внимание: каждый студент должен выбрать ровно ${data.max_choices} ` +
             'дисциплины с обязательной приоритезацией (1-й, 2-й и 3-й приоритеты).'
         );
         updateCountdown();

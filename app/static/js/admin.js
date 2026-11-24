@@ -179,7 +179,11 @@
 
             const dates = document.createElement('div');
             dates.className = 'line';
-            dates.append(`Заявок: ${campaign.submissions}`, `Закрытие: ${formatTs(campaign.closes_at)}`);
+            const left = document.createElement('span');
+            left.textContent = `Заявок: ${campaign.submissions}`;
+            const right = document.createElement('span');
+            right.textContent = `Закрытие: ${formatTs(campaign.closes_at)}`;
+            dates.append(left, right);
             card.append(dates);
 
             const actions = document.createElement('div');
@@ -524,7 +528,7 @@
                 <th style="min-width:200px">Название</th>
                 <th style="min-width:180px">Краткое описание</th>
                 <th style="min-width:260px">Описание</th>
-                <th>Преподаватель</th>
+                <th style="min-width:160px">Преподаватель</th>
                 <th style="min-width:180px">О преподавателе</th>
                 <th style="width:90px">Мест</th>
                 <th style="width:90px">Мин.</th>
