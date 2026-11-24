@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}{{ app_title }}{% endblock %}</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+<header class="site-header">
+    <div class="container header-inner">
+        <a class="brand" href="/">
+            <span class="brand-mark">ВИТШ</span>
+            <span class="brand-text"><strong>Высшая</strong><strong>ИТ-школа</strong></span>
+        </a>
+        <div class="brand-title">Электив.ИВИТШ</div>
+        <nav class="header-actions">
+            {% block header_actions %}
+            <a class="btn btn-ghost btn-sm" href="/admin">Личный кабинет</a>
+            {% endblock %}
+        </nav>
+    </div>
+</header>
+
+{% block layout %}
+<main class="container">
+    {% block content %}{% endblock %}
+</main>
+{% endblock %}
+
+<footer class="site-footer">
+    <div class="container">Костромской государственный университет · Высшая ИТ-школа</div>
+</footer>
+
+{% block scripts %}{% endblock %}
+</body>
+</html>

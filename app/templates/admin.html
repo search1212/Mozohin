@@ -1,0 +1,217 @@
+{% extends "base.html" %}
+
+{% block title %}Админка · {{ app_title }}{% endblock %}
+
+{% block content %}
+<div class="admin-main">
+    <div class="panel-head">
+        <h1 class="section-title" style="margin:0">Админка</h1>
+        <div style="display:flex; gap:8px; align-items:center;">
+            <span class="badge" id="campaign-badge"></span>
+            <a class="btn btn-ghost btn-sm" href="/">На сайт</a>
+            <button class="btn btn-ghost btn-sm" id="logout" type="button">Выйти</button>
+        </div>
+    </div>
+
+    <div class="tabs" id="tabs">
+        <button class="tab active" data-tab="campaign" type="button">Кампания</button>
+        <button class="tab" data-tab="streams" type="button">Потоки</button>
+        <button class="tab" data-tab="electives" type="button">Элективы</button>
+        <button class="tab" data-tab="import" type="button">Импорт из текста</button>
+        <button class="tab" data-tab="results" type="button">Результаты</button>
+    </div>
+
+    <section class="panel active" id="panel-campaign">
+        <div class="panel-head"><h2>Кампании выбора</h2></div>
+        <div class="card" id="campaign-current"></div>
+
+        <div class="card" style="margin-top:16px;">
+            <h3>Новая кампания</h3>
+            <form id="campaign-form" class="form-grid">
+                <div class="field field-full">
+                    <label for="campaign-title">Название</label>
+                    <input id="campaign-title" type="text" placeholder="Выбор элективов 2026/2027">
+                </div>
+                <div class="field">
+                    <label for="campaign-closes">Закрытие</label>
+                    <input id="campaign-closes" type="datetime-local">
+                </div>
+                <div class="field" style="display:flex; align-items:flex-end;">
+                    <button class="btn" type="submit">Создать кампанию</button>
+                </div>
+            </form>
+            <div class="form-error" id="campaign-error"></div>
+        </div>
+
+        <div id="campaign-list" style="margin-top:16px; display:grid; gap:12px;"></div>
+    </section>
+
+    <section class="panel" id="panel-streams">
+        <div class="panel-head">
+            <h2>Потоки</h2>
+            <button class="btn" id="stream-add" type="button">Добавить поток</button>
+        </div>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                <tr>
+                    <th>Код</th>
+                    <th>Курс</th>
+                    <th>Расшифровка</th>
+                    <th>Статус</th>
+                    <th></th>
+                </tr>
+                </thead>
+                <tbody id="stream-rows"></tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="panel" id="panel-electives">
+        <div class="panel-head">
+            <h2>Элективы</h2>
+            <button class="btn" id="elective-add" type="button">Добавить электив</button>
+        </div>
+        <div class="admin-grid" id="elective-grid"></div>
+    </section>
+
+    <section class="panel" id="panel-import">
+        <div class="panel-head"><h2>Импорт из текста</h2></div>
+        <div class="card">
+            <div class="field">
+                <label for="import-text">Текст с описаниями элективов</label>
+                <textarea id="import-text" rows="10"
+                          placeholder="1. Технологическое предпринимательство&#10;Курс последовательно проведёт студентов...&#10;Преподаватель — Борисов Александр Сергеевич."></textarea>
+                <div class="field-hint">
+                    ИИ разберёт названия, описания, преподавателей и квоты. Черновик можно править перед сохранением.
+                </div>
+            </div>
+            <div class="field">
+                <label>Привязать к потокам</label>
+                <div id="import-streams" class="chips"></div>
+            </div>
+            <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+                <button class="btn" id="import-parse" type="button">Разобрать</button>
+                <button class="btn btn-ghost" id="import-save" type="button" disabled>Сохранить элективы</button>
+                <span class="badge" id="import-source" hidden></span>
+            </div>
+            <div class="form-error" id="import-error"></div>
+        </div>
+        <div id="import-draft" style="margin-top:16px;"></div>
+    </section>
+
+    <section class="panel" id="panel-results">
+        <div class="panel-head">
+            <h2>Результаты распределения</h2>
+            <div style="display:flex; gap:8px; align-items:center;">
+                <button class="btn btn-ghost btn-sm" id="results-refresh" type="button">Обновить</button>
+                <a class="btn btn-sm" id="results-csv" href="#">Скачать CSV</a>
+            </div>
+        </div>
+        <div id="results"></div>
+    </section>
+</div>
+
+<dialog class="dialog" id="stream-dialog">
+    <div class="dialog-body">
+        <div class="dialog-head">
+            <h3 id="stream-dialog-title">Поток</h3>
+            <button class="close-x" type="button" data-close="stream-dialog">×</button>
+        </div>
+        <form id="stream-form">
+            <div class="form-grid">
+                <div class="field">
+                    <label for="stream-code">Код группы</label>
+                    <input id="stream-code" type="text" placeholder="23-ИСбо" required>
+                    <div class="field-hint">Год поступления и программа, например 23-ИСбо.</div>
+                </div>
+                <div class="field">
+                    <label for="stream-title">Расшифровка</label>
+                    <input id="stream-title" type="text" placeholder="Информационные системы, бакалавриат">
+                </div>
+                <div class="field field-full">
+                    <label class="check" style="margin:0;">
+                        <input type="checkbox" id="stream-active" checked>
+                        <span>Поток активен и виден студентам</span>
+                    </label>
+                </div>
+            </div>
+            <div class="dialog-actions">
+                <button class="btn btn-ghost" type="button" data-close="stream-dialog">Отмена</button>
+                <button class="btn" type="submit">Сохранить</button>
+            </div>
+        </form>
+    </div>
+</dialog>
+
+<dialog class="dialog" id="elective-dialog">
+    <div class="dialog-body">
+        <div class="dialog-head">
+            <h3 id="elective-dialog-title">Электив</h3>
+            <button class="close-x" type="button" data-close="elective-dialog">×</button>
+        </div>
+        <form id="elective-form">
+            <div class="form-grid">
+                <div class="field field-full">
+                    <label for="e-title">Название</label>
+                    <input id="e-title" type="text" required>
+                </div>
+                <div class="field field-full">
+                    <label for="e-short">Краткое описание</label>
+                    <input id="e-short" type="text">
+                </div>
+                <div class="field field-full">
+                    <label for="e-description">Полное описание</label>
+                    <textarea id="e-description" rows="7"></textarea>
+                </div>
+                <div class="field">
+                    <label for="e-teacher">Преподаватель</label>
+                    <input id="e-teacher" type="text">
+                </div>
+                <div class="field">
+                    <label for="e-capacity">Вместимость</label>
+                    <input id="e-capacity" type="number" min="1" max="500" value="30">
+                </div>
+                <div class="field">
+                    <label for="e-min">Минимальный набор</label>
+                    <input id="e-min" type="number" min="0" max="500" value="10">
+                </div>
+                <div class="field">
+                    <label for="e-sort">Порядок</label>
+                    <input id="e-sort" type="number" value="0">
+                </div>
+                <div class="field field-full">
+                    <label for="e-teacher-bio">О преподавателе</label>
+                    <textarea id="e-teacher-bio" rows="3"></textarea>
+                </div>
+                <div class="field field-full">
+                    <label for="e-notes">Служебная заметка</label>
+                    <input id="e-notes" type="text">
+                </div>
+                <div class="field field-full">
+                    <label>Потоки и квоты</label>
+                    <div id="e-links"></div>
+                    <div class="field-hint">Пустая квота — общая вместимость электива на все потоки.</div>
+                </div>
+                <div class="field field-full">
+                    <label class="check" style="margin:0;">
+                        <input type="checkbox" id="e-active" checked>
+                        <span>Электив активен и доступен студентам</span>
+                    </label>
+                </div>
+            </div>
+            <div class="dialog-actions">
+                <button class="btn btn-ghost" type="button" data-close="elective-dialog">Отмена</button>
+                <button class="btn" type="submit">Сохранить</button>
+            </div>
+        </form>
+    </div>
+</dialog>
+
+<div class="toast" id="toast"></div>
+{% endblock %}
+
+{% block scripts %}
+<script id="state-data" type="application/json">{{ state | tojson }}</script>
+<script src="/static/js/admin.js"></script>
+{% endblock %}

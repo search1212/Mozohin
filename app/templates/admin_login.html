@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+
+{% block title %}Вход в админку · {{ app_title }}{% endblock %}
+
+{% block content %}
+<div style="max-width: 420px; margin: 60px auto;">
+    <div class="card">
+        <h2>Вход в админку</h2>
+        <p class="meta">Доступ только для сотрудников деканата.</p>
+        <form id="login-form">
+            <div class="field">
+                <label for="password">Пароль</label>
+                <input id="password" type="password" autocomplete="current-password" required>
+            </div>
+            <button class="btn btn-block" type="submit">Войти</button>
+            <div class="form-error" id="login-error"></div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    document.getElementById('login-form').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const error = document.getElementById('login-error');
+        error.textContent = '';
+        const response = await fetch('/api/admin/login', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({password: document.getElementById('password').value}),
+        });
+        if (response.ok) {
+            window.location.href = '/admin';
+            return;
+        }
+        error.textContent = 'Неверный пароль';
+    });
+</script>
+{% endblock %}

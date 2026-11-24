@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="banner" id="banner">
+    <div class="banner-icon">!</div>
+    <div class="banner-text" id="banner-text">
+        Загрузка условий кампании…
+    </div>
+</div>
+
+<div class="layout">
+    <section>
+        <h1 class="section-title">Каталог элективов</h1>
+        <div class="catalog-grid" id="catalog"></div>
+        <div class="empty" id="catalog-empty">
+            Выберите учебную группу — покажем доступные элективы вашего потока.
+        </div>
+    </section>
+
+    <aside class="form-panel">
+        <div class="card" id="form-card">
+            <h2>Форма записи студента</h2>
+            <p class="meta">Шаг 1. Данные студента</p>
+
+            <div class="field">
+                <label for="stream">Учебная группа</label>
+                <select id="stream"></select>
+                <div class="field-hint" id="stream-hint"></div>
+            </div>
+
+            <div class="field">
+                <label for="full_name">ФИО студента</label>
+                <input id="full_name" type="text" placeholder="Иванов Иван Иванович" autocomplete="name">
+            </div>
+
+            <p class="form-step">Шаг 2. Расстановка приоритетов</p>
+
+            <div class="field">
+                <label for="p1">1-й приоритет (основной)</label>
+                <select id="p1"></select>
+            </div>
+            <div class="field">
+                <label for="p2">2-й приоритет (альтернативный)</label>
+                <select id="p2"></select>
+            </div>
+            <div class="field">
+                <label for="p3">3-й приоритет (резервный)</label>
+                <select id="p3"></select>
+            </div>
+
+            <label class="check">
+                <input type="checkbox" id="terms">
+                <span>Я ознакомлен с правилами балансировки и квотами дисциплин</span>
+            </label>
+
+            <button class="btn btn-block" id="submit" type="button">Подтвердить и отправить выбор</button>
+            <div class="form-error" id="form-error"></div>
+            <div class="form-ok" id="form-ok"></div>
+
+            <div class="selected" id="current-selection" hidden></div>
+        </div>
+
+        <div class="card" id="result-card" hidden></div>
+    </aside>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script id="catalog-data" type="application/json">{{ catalog | tojson }}</script>
+<script src="/static/js/app.js"></script>
+{% endblock %}
