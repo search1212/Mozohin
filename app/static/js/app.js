@@ -93,6 +93,7 @@
     /* ------------------------------------------------------------- вид */
 
     function showLogin() {
+        document.body.classList.add('login-mode');
         byId('login-view').hidden = false;
         byId('app-view').hidden = true;
         byId('header-user').hidden = true;
@@ -102,6 +103,7 @@
     }
 
     function showApp() {
+        document.body.classList.remove('login-mode');
         byId('login-view').hidden = true;
         byId('app-view').hidden = false;
         byId('header-user').hidden = false;

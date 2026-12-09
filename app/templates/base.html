@@ -6,7 +6,7 @@
     <title>{% block title %}{{ app_title }}{% endblock %}</title>
     <link rel="stylesheet" href="/static/css/style.css">
 </head>
-<body>
+<body class="{% block body_class %}{% endblock %}">
 <header class="site-header">
     <div class="container header-inner">
         <a class="brand" href="/">

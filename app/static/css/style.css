@@ -942,49 +942,170 @@ tr:last-child td {
   font-weight: 600;
 }
 
+body.login-mode {
+  background:
+    radial-gradient(1100px 620px at 12% -10%, rgba(13, 148, 245, 0.2), transparent 60%),
+    radial-gradient(900px 600px at 92% 108%, rgba(12, 44, 91, 0.14), transparent 62%),
+    linear-gradient(180deg, #edf6ff 0%, #f8fbff 100%);
+}
+
+body.login-mode .site-footer {
+  display: none;
+}
+
+body.login-mode .site-header {
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(10px);
+}
+
 .login-view {
-  min-height: calc(100vh - 76px - 57px);
-  display: grid;
-  place-items: center;
-  padding: 48px 20px;
+  min-height: calc(100vh - 77px);
+  min-height: calc(100dvh - 77px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  padding: 40px 20px;
 }
 
 .login-card {
-  width: min(460px, 100%);
-  padding: 30px 30px 22px;
-  border-top: 4px solid var(--blue);
+  position: relative;
+  overflow: hidden;
+  width: min(410px, 100%);
+  padding: 36px 32px 26px;
+  border: 1px solid rgba(201, 214, 228, 0.9);
+  border-radius: 22px;
+  background: #fff;
+  box-shadow: 0 28px 70px rgba(12, 44, 91, 0.16);
+  text-align: center;
 }
 
-.login-brand {
-  display: inline-grid;
+.login-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 4px;
+  background: linear-gradient(90deg, #0d94f5, #5ec2ff, #0d94f5);
+}
+
+.login-emblem {
+  display: grid;
   place-items: center;
-  width: 52px;
-  height: 52px;
-  border-radius: 12px;
-  background: var(--blue);
+  width: 60px;
+  height: 60px;
+  margin: 0 auto 14px;
+  border-radius: 18px;
+  background: linear-gradient(145deg, #17a2ff, #0a63b0);
   color: #fff;
+  box-shadow: 0 12px 26px rgba(13, 148, 245, 0.32);
+}
+
+.login-emblem svg {
+  width: 30px;
+  height: 30px;
+}
+
+.login-kicker {
+  color: var(--blue-dark);
+  font-size: 11px;
   font-weight: 700;
-  font-size: 14px;
-  letter-spacing: 0.6px;
+  letter-spacing: 1.6px;
+  text-transform: uppercase;
+  opacity: 0.8;
 }
 
 .login-title {
-  font-size: 26px;
-  margin: 16px 0 8px;
+  font-size: 25px;
+  letter-spacing: -0.2px;
+  margin: 7px 0 8px;
 }
 
 .login-subtitle {
+  max-width: 320px;
+  margin: 0 auto 22px;
   color: var(--muted);
-  font-size: 14px;
-  margin-bottom: 20px;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.login-form {
+  text-align: left;
+}
+
+.login-form .field {
+  margin-bottom: 14px;
+}
+
+.login-form .field label {
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}
+
+.input-icon {
+  position: relative;
+}
+
+.input-icon svg {
+  position: absolute;
+  top: 50%;
+  left: 14px;
+  width: 18px;
+  height: 18px;
+  color: #8aa0b8;
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+
+.input-icon input {
+  height: 48px;
+  padding-left: 42px;
+  border-color: #d6e3ef;
+  border-radius: 12px;
+  background: #f7fbff;
+}
+
+.input-icon input:focus {
+  background: #fff;
+  box-shadow: 0 0 0 4px rgba(13, 148, 245, 0.12);
+}
+
+.login-submit {
+  height: 48px;
+  margin-top: 4px;
+  border-radius: 12px;
+  font-size: 15px;
+  box-shadow: 0 10px 24px rgba(13, 148, 245, 0.28);
+}
+
+.login-submit svg {
+  width: 18px;
+  height: 18px;
 }
 
 .login-note {
-  margin-top: 18px;
-  padding-top: 14px;
-  border-top: 1px solid var(--line);
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: 1px solid #d9ebfb;
+  border-radius: 12px;
+  background: #f2f8ff;
+  color: #4e6a88;
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-align: left;
+}
+
+.login-admin-link {
   color: var(--muted);
   font-size: 13px;
+}
+
+.login-admin-link:hover {
+  color: var(--blue-dark);
+  text-decoration: none;
 }
 
 /* --------------------------------------------------------------- student profile */
@@ -1125,7 +1246,6 @@ tr:last-child td {
   }
 
   .login-view {
-    min-height: auto;
     padding: 32px 16px;
   }
 }
@@ -1140,7 +1260,12 @@ tr:last-child td {
     gap: 2px;
   }
 
+  .login-view {
+    min-height: calc(100vh - 65px);
+    min-height: calc(100dvh - 65px);
+  }
+
   .login-card {
-    padding: 24px 20px 18px;
+    padding: 28px 20px 20px;
   }
 }
