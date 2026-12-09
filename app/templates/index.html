@@ -1,72 +1,104 @@
 {% extends "base.html" %}
 
+{% block header_actions %}
+<div class="header-user" id="header-user" hidden>
+    <span class="user-chip" id="user-chip"></span>
+    <button class="btn btn-ghost btn-sm" type="button" id="logout">Выйти</button>
+</div>
+{% endblock %}
+
 {% block content %}
-<div class="banner" id="banner">
-    <div class="banner-icon">!</div>
-    <div class="banner-text" id="banner-text">
-        Загрузка условий кампании…
+<section class="login-view" id="login-view">
+    <div class="card login-card">
+        <div class="login-brand">ВИТШ</div>
+        <h1 class="login-title">Вход в личный кабинет</h1>
+        <p class="login-subtitle">
+            Введите ФИО и номер группы — покажем элективы, доступные вашему потоку.
+        </p>
+
+        <form id="login-form" autocomplete="off">
+            <div class="field">
+                <label for="login-name">ФИО студента</label>
+                <input id="login-name" type="text" placeholder="Иванов Иван Иванович"
+                       autocomplete="name" required>
+            </div>
+
+            <div class="field">
+                <label for="login-group">Группа</label>
+                <input id="login-group" type="text" placeholder="23-ИСбо-1"
+                       autocomplete="off" required>
+                <div class="field-hint">
+                    Формат: год-программа-номер группы, например <b>23-ИСбо-1</b>.
+                </div>
+            </div>
+
+            <button class="btn btn-block" id="login-submit" type="submit">Войти</button>
+            <div class="form-error" id="login-error"></div>
+        </form>
+
+        <div class="login-note" id="login-note"></div>
+    </div>
+</section>
+
+<div id="app-view" hidden>
+    <div class="banner" id="banner">
+        <div class="banner-icon">!</div>
+        <div class="banner-text" id="banner-text">
+            Загрузка условий кампании…
+        </div>
+    </div>
+
+    <div class="layout">
+        <section>
+            <h1 class="section-title">Каталог элективов</h1>
+            <div class="catalog-grid" id="catalog"></div>
+            <div class="empty" id="catalog-empty">
+                Покажем доступные элективы вашего потока.
+            </div>
+        </section>
+
+        <aside class="form-panel">
+            <h1 class="section-title">Мой выбор</h1>
+
+            <div class="card profile-card" id="profile-card">
+                <div class="profile-head">
+                    <div class="profile-avatar" id="profile-avatar">—</div>
+                    <div class="profile-head-text">
+                        <div class="profile-name" id="profile-name"></div>
+                        <div class="profile-sub" id="profile-sub"></div>
+                    </div>
+                </div>
+
+                <dl class="info-list">
+                    <div class="info-row">
+                        <dt>ФИО</dt>
+                        <dd id="profile-fullname">—</dd>
+                    </div>
+                    <div class="info-row">
+                        <dt>Курс обучения</dt>
+                        <dd id="profile-course">—</dd>
+                    </div>
+                    <div class="info-row">
+                        <dt>Группа</dt>
+                        <dd id="profile-group">—</dd>
+                    </div>
+                </dl>
+
+                <div class="choice-box" id="choice-box">
+                    <span class="choice-label">Выбранный электив</span>
+                    <strong class="choice-title" id="profile-elective">Пока не выбран</strong>
+                    <div class="field-hint" id="choice-hint">
+                        Нажмите «Выбрать» на карточке доступного электива.
+                    </div>
+                </div>
+            </div>
+
+            <div class="card result-card" id="result-card" hidden></div>
+        </aside>
     </div>
 </div>
 
-<div class="layout">
-    <section>
-        <h1 class="section-title">Каталог элективов</h1>
-        <div class="catalog-grid" id="catalog"></div>
-        <div class="empty" id="catalog-empty">
-            Выберите учебную группу — покажем доступные элективы вашего потока.
-        </div>
-    </section>
-
-    <aside class="form-panel">
-        <h1 class="section-title">Форма записи</h1>
-
-        <div class="card" id="form-card">
-            <p class="form-step">Шаг 1. Данные студента</p>
-
-            <div class="field">
-                <label for="stream">Учебная группа</label>
-                <select id="stream"></select>
-                <div class="field-hint" id="stream-hint"></div>
-            </div>
-
-            <div class="field">
-                <label for="full_name">ФИО студента</label>
-                <input id="full_name" type="text" placeholder="Иванов Иван Иванович" autocomplete="name">
-            </div>
-
-            <p class="form-step">Шаг 2. Приоритеты</p>
-            <p class="field-hint" style="margin-top:-4px;">
-                Основной способ — кнопки 1, 2, 3 на карточках. Списки ниже повторяют тот же выбор.
-            </p>
-
-            <div class="field">
-                <label for="p1">1-й приоритет (основной)</label>
-                <select id="p1"></select>
-            </div>
-            <div class="field">
-                <label for="p2">2-й приоритет (альтернативный)</label>
-                <select id="p2"></select>
-            </div>
-            <div class="field">
-                <label for="p3">3-й приоритет (резервный)</label>
-                <select id="p3"></select>
-            </div>
-
-            <label class="check">
-                <input type="checkbox" id="terms">
-                <span>Я ознакомлен с правилами балансировки и квотами дисциплин</span>
-            </label>
-
-            <button class="btn btn-block" id="submit" type="button">Подтвердить и отправить выбор</button>
-            <div class="form-error" id="form-error"></div>
-            <div class="form-ok" id="form-ok"></div>
-
-            <div class="selected" id="current-selection" hidden></div>
-        </div>
-
-        <div class="card result-card" id="result-card" hidden></div>
-    </aside>
-</div>
+<div class="toast" id="toast"></div>
 
 <dialog class="dialog dialog-wide" id="elective-dialog">
     <div class="dialog-body">
@@ -91,10 +123,7 @@
         </div>
 
         <div class="modal-actions">
-            <div class="priority-pick">
-                <span class="priority-label">Поставить приоритет:</span>
-                <div class="priority-group" id="modal-priorities"></div>
-            </div>
+            <button class="btn" type="button" id="modal-choose">Выбрать этот электив</button>
             <button class="btn btn-ghost" type="button" id="modal-close">Закрыть</button>
         </div>
     </div>

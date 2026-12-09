@@ -24,24 +24,51 @@
       "short_description": "...", "description": "...",
       "teacher": "Майоров Александр Алексеевич", "teacher_bio": "...",
       "capacity": 30, "min_capacity": 10,
-      "stream_ids": [1, 2], "enrolled": 12
+      "stream_ids": [1, 2],
+      "stream_data": {
+        "1": { "limit": 30, "enrolled": 12, "remaining": 18 }
+      }
     }
   ]
 }
 ```
 
-`enrolled` — занято на момент запроса (с учётом ручных назначений и распределения).
+Пока кампания открыта, `enrolled` — число текущих выборов студентов, а не результат
+распределения. Клиент не показывает карточки с `remaining = 0`, кроме уже выбранного
+студентом электива. После закрытия кампании считаются назначения.
+
+### POST `/api/student/login`
+
+```json
+{ "full_name": "Иванов Иван Иванович", "group_code": "23-ИСбо-1" }
+```
+
+- `200` — `{ "submission": {...} }` или `{ "submission": null }`, если заявки ещё нет;
+- при найденной заявке выставляется cookie `elective_sid`;
+- `400` — `group_code_invalid`, `name_invalid`.
+
+### POST `/api/student/logout`
+
+Удаляет cookie `elective_sid`.
 
 ### POST `/api/submissions`
 
 ```json
-{ "stream_id": 1, "full_name": "Иванов Иван Иванович", "priorities": [3, 1, 5] }
+{
+  "group_code": "23-ИСбо-1",
+  "full_name": "Иванов Иван Иванович",
+  "elective_id": 3
+}
 ```
+
+Можно передать `stream_id` вместо `group_code` — старый формат поддержан. Поле
+`priorities` с одним элементом также принимается для совместимости.
 
 - `201` — заявка создана, выставляется cookie;
 - `200` — заявка существовала и обновлена;
-- `400` — `stream_required`, `name_invalid`, `choices_invalid`, `elective_unavailable`;
-- `409` — `campaign_closed`.
+- `400` — `stream_required`, `group_code_invalid`, `name_invalid`, `choices_invalid`,
+  `elective_unavailable`;
+- `409` — `elective_full`, `campaign_closed`.
 
 Ответ:
 
@@ -49,7 +76,9 @@
 {
   "submission": {
     "id": 7, "full_name": "Иванов Иван Иванович",
-    "stream": { "id": 1, "code": "23-ИСбо" },
+    "group_code": "23-ИСбо-1",
+    "stream": { "id": 1, "code": "23-ИСбо", "course": 4 },
+    "elective": { "id": 3, "title": "Социальные медиа" },
     "priorities": [
       { "priority": 1, "elective_id": 3, "title": "Социальные медиа" }
     ]
@@ -66,10 +95,10 @@
 ### PUT `/api/submissions/me`
 
 ```json
-{ "priorities": [1, 2, 3] }
+{ "elective_id": 5 }
 ```
 
-- `200` — обновлено; `409 campaign_closed`; `400 choices_invalid`.
+- `200` — обновлено; `409 campaign_closed`, `409 elective_full`; `400 choices_invalid`.
 
 ### GET `/api/result/me`
 
@@ -86,6 +115,8 @@
 | POST | `/api/admin/logout` | выход |
 | GET | `/api/admin/state` | кампании, потоки, элективы, статистика в одном ответе |
 | POST | `/api/admin/campaigns` | создать кампанию |
+| PATCH | `/api/admin/campaigns/{id}` | изменить название/сроки |
+| DELETE | `/api/admin/campaigns/{id}` | удалить (только черновик) |
 | POST | `/api/admin/campaigns/{id}/open` | открыть |
 | POST | `/api/admin/campaigns/{id}/close` | закрыть и распределить |
 | GET | `/api/admin/streams` | список потоков |
@@ -96,7 +127,7 @@
 | POST | `/api/admin/electives` | создать |
 | PATCH | `/api/admin/electives/{id}` | изменить |
 | DELETE | `/api/admin/electives/{id}` | удалить (только без назначений) |
-| POST | `/api/admin/electives/{id}/streams` | заменить привязки: `{ "links": [{"stream_id":1,"capacity":20}] }` |
+| POST | `/api/admin/electives/{id}/streams` | заменить привязки: `{ "links": [{"stream_id": 1}] }` (квоты по потокам не используются) |
 | POST | `/api/admin/import/preview` | разбор текста |
 | POST | `/api/admin/import/save` | сохранение черновика |
 | GET | `/api/admin/stats?campaign_id=1` | статистика распределения |

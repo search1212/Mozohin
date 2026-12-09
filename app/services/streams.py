@@ -14,6 +14,7 @@ from app.services.errors import ServiceError
 log = logging.getLogger(__name__)
 
 CODE_PATTERN = re.compile(r"^(\d{2,4})-([A-Za-zА-Яа-яЁё]{1,8})$")
+GROUP_PATTERN = re.compile(r"^(\d{2,4}-[A-Za-zА-Яа-яЁё]{1,8})(?:-(\d{1,2}))?$")
 
 
 def parse_stream_code(code: str) -> tuple[int, str]:
@@ -29,6 +30,25 @@ def parse_stream_code(code: str) -> tuple[int, str]:
     if not 2000 <= year <= 2100:
         raise ServiceError("stream_code_invalid", "Год поступления вне диапазона")
     return year, program
+
+
+def split_group_code(code: str) -> tuple[str, int | None]:
+    """Разбирает группу студента `23-ИСбо-1` в (шифр потока, номер группы).
+
+    Номер группы (подгруппы) не влияет на поток и квоты, но показывается студенту.
+    """
+    normalized = (code or "").strip()
+    match = GROUP_PATTERN.match(normalized)
+    if not match:
+        raise ServiceError(
+            "group_code_invalid",
+            "Группа должна быть в формате 23-ИСбо-1",
+        )
+    base, raw_group = match.groups()
+    group = int(raw_group) if raw_group else None
+    if group is not None and not 1 <= group <= 99:
+        raise ServiceError("group_code_invalid", "Номер группы должен быть от 1 до 99")
+    return base, group
 
 
 def serialize_stream(stream: dict, *, now_ts: int | None = None) -> dict:

@@ -6,6 +6,7 @@
     let state = JSON.parse($('state-data').textContent);
     let editingStreamId = null;
     let editingElectiveId = null;
+    let editingCampaign = null;
     let draftItems = [];
     let draftBatchId = null;
     let statsLoaded = false;
@@ -25,6 +26,10 @@
         campaign_open: 'Сначала закройте кампанию',
         campaign_closed: 'Кампания закрыта',
         campaign_already_open: 'Другая кампания уже открыта',
+        campaign_title_invalid: 'Название кампании: от 3 до 200 символов',
+        campaign_dates_invalid: 'Проверьте даты: закрытие должно быть позже открытия и в будущем',
+        campaign_not_draft: 'Удалить можно только черновик кампании',
+        campaign_not_found: 'Кампания не найдена',
         elective_unavailable: 'Электив недоступен этому потоку',
         stream_exists: 'Поток с таким кодом уже есть',
         stream_code_invalid: 'Код группы должен быть вида 23-ИСбо',
@@ -202,6 +207,18 @@
                 closeBtn.addEventListener('click', () => closeCampaign(campaign.id));
                 actions.append(closeBtn);
             }
+            const editBtn = document.createElement('button');
+            editBtn.className = 'btn btn-sm btn-ghost';
+            editBtn.textContent = 'Изменить';
+            editBtn.addEventListener('click', () => openCampaignDialog(campaign));
+            actions.append(editBtn);
+            if (campaign.status === 'draft') {
+                const removeBtn = document.createElement('button');
+                removeBtn.className = 'btn btn-sm btn-danger';
+                removeBtn.textContent = 'Удалить';
+                removeBtn.addEventListener('click', () => deleteCampaign(campaign));
+                actions.append(removeBtn);
+            }
             card.append(actions);
             list.append(card);
         });
@@ -254,6 +271,64 @@
         }
     }
 
+    function openCampaignDialog(campaign) {
+        editingCampaign = campaign;
+        $('campaign-dialog-title').textContent = `Кампания: ${campaign.title}`;
+        $('campaign-edit-title').value = campaign.title;
+        const closed = campaign.status === 'closed';
+        $('campaign-edit-opens').value = toLocalInput(campaign.opens_at);
+        $('campaign-edit-closes').value = toLocalInput(campaign.closes_at);
+        $('campaign-edit-opens').disabled = closed;
+        $('campaign-edit-closes').disabled = closed;
+        $('campaign-edit-hint').textContent = closed
+            ? 'Кампания закрыта: можно изменить только название.'
+            : 'Дата закрытия должна быть позже даты открытия.';
+        $('campaign-dialog').showModal();
+    }
+
+    async function saveCampaignEdit(event) {
+        event.preventDefault();
+        if (!editingCampaign) return;
+        const title = $('campaign-edit-title').value.trim();
+        const opensAt = fromLocalInput($('campaign-edit-opens').value);
+        const closesAt = fromLocalInput($('campaign-edit-closes').value);
+        if (!title) {
+            toast('Укажите название кампании');
+            return;
+        }
+        const payload = {title};
+        if (editingCampaign.status !== 'closed') {
+            if (!opensAt || !closesAt) {
+                toast('Укажите даты открытия и закрытия');
+                return;
+            }
+            payload.opens_at = opensAt;
+            payload.closes_at = closesAt;
+        }
+        try {
+            await api(`/api/admin/campaigns/${editingCampaign.id}`, 'PATCH', payload);
+            $('campaign-dialog').close();
+            editingCampaign = null;
+            await refreshState();
+            toast('Кампания обновлена');
+        } catch (error) {
+            toast(errorText(error));
+        }
+    }
+
+    async function deleteCampaign(campaign) {
+        if (!window.confirm(
+            `Удалить кампанию «${campaign.title}»? Черновик и его данные будут удалены безвозвратно.`
+        )) return;
+        try {
+            await api(`/api/admin/campaigns/${campaign.id}`, 'DELETE');
+            await refreshState();
+            toast('Кампания удалена');
+        } catch (error) {
+            toast(errorText(error));
+        }
+    }
+
     /* ------------------------------------------------------------- потоки */
 
     function renderStreams() {
@@ -289,6 +364,7 @@
         editingStreamId = stream ? stream.id : null;
         $('stream-dialog-title').textContent = stream ? `Поток ${stream.code}` : 'Новый поток';
         $('stream-code').value = stream ? stream.code : '';
+        $('stream-course').value = stream ? `${stream.course} курс` : 'Определится по шифру';
         $('stream-title').value = stream ? stream.title || '' : '';
         $('stream-active').checked = stream ? stream.is_active : true;
         $('stream-dialog').showModal();
@@ -361,9 +437,7 @@
             const streams = document.createElement('p');
             streams.className = 'meta';
             streams.textContent = elective.streams.length
-                ? 'Потоки: ' + elective.streams
-                    .map((link) => `${link.code}${link.capacity ? ` (${link.capacity})` : ''}`)
-                    .join(', ')
+                ? 'Потоки: ' + elective.streams.map((link) => link.code).join(', ')
                 : 'Потоки не привязаны';
             card.append(streams);
 
@@ -402,16 +476,7 @@
             span.textContent = `${stream.code} · ${stream.course} курс`;
             label.append(checkbox, span);
 
-            const capacity = document.createElement('input');
-            capacity.type = 'number';
-            capacity.min = '1';
-            capacity.max = '500';
-            capacity.placeholder = 'общая';
-            capacity.dataset.streamId = String(stream.id);
-            capacity.className = 'link-cap';
-            capacity.value = existing && existing.capacity ? existing.capacity : '';
-
-            row.append(label, capacity);
+            row.append(label);
             box.append(row);
         });
     }
@@ -437,12 +502,7 @@
         const links = [];
         document.querySelectorAll('#e-links .link-check').forEach((checkbox) => {
             if (!checkbox.checked) return;
-            const streamId = Number(checkbox.dataset.streamId);
-            const capacityInput = document.querySelector(
-                `#e-links .link-cap[data-stream-id="${streamId}"]`
-            );
-            const raw = capacityInput ? capacityInput.value.trim() : '';
-            links.push({stream_id: streamId, capacity: raw ? Number(raw) : null});
+            links.push({stream_id: Number(checkbox.dataset.streamId), capacity: null});
         });
         return {
             title: $('e-title').value.trim(),
@@ -737,10 +797,7 @@
         grid.append(
             statBox(stats.totals.submissions, 'заявок'),
             statBox(stats.totals.assigned, 'распределено'),
-            statBox(stats.totals.waitlist, 'лист ожидания'),
-            statBox(stats.totals.by_priority[1] || 0, 'приоритет 1'),
-            statBox(stats.totals.by_priority[2] || 0, 'приоритет 2'),
-            statBox(stats.totals.by_priority[3] || 0, 'приоритет 3')
+            statBox(stats.totals.waitlist, 'лист ожидания')
         );
         root.append(grid);
 
@@ -793,10 +850,7 @@
 
         const meta = document.createElement('p');
         meta.className = 'meta';
-        meta.textContent =
-            `Приоритеты: 1 — ${elective.by_priority[1] || 0}, ` +
-            `2 — ${elective.by_priority[2] || 0}, 3 — ${elective.by_priority[3] || 0}` +
-            (elective.teacher ? ` · ${elective.teacher}` : '');
+        meta.textContent = elective.teacher || 'Преподаватель не указан';
         card.append(meta);
 
         if (elective.cancelled) {
@@ -811,14 +865,13 @@
             wrap.className = 'table-wrap';
             const table = document.createElement('table');
             table.innerHTML =
-                '<thead><tr><th>ФИО</th><th>Поток</th><th>Приоритет</th><th>Назначение</th></tr></thead>';
+                '<thead><tr><th>ФИО</th><th>Поток</th><th>Назначение</th></tr></thead>';
             const tbody = document.createElement('tbody');
             elective.students.forEach((student) => {
                 const tr = document.createElement('tr');
                 tr.append(
                     textCell(student.full_name),
-                    textCell(student.stream_code),
-                    textCell(student.priority ? `${student.priority}${student.is_manual ? ' · вручную' : ''}` : 'вручную')
+                    textCell(student.stream_code)
                 );
                 const actionCell = document.createElement('td');
                 actionCell.append(assignSelect(student, elective.id));
@@ -860,7 +913,7 @@
         wrap.className = 'table-wrap';
         const table = document.createElement('table');
         table.innerHTML =
-            '<thead><tr><th>ФИО</th><th>Поток</th><th>Приоритеты</th><th>Назначение</th></tr></thead>';
+            '<thead><tr><th>ФИО</th><th>Поток</th><th>Выбранный электив</th><th>Назначение</th></tr></thead>';
         const tbody = document.createElement('tbody');
         waitlist.forEach((student) => {
             const tr = document.createElement('tr');
@@ -869,7 +922,7 @@
                 textCell(student.stream_code),
                 textCell(
                     student.priorities
-                        .map((item) => `${item.priority}) ${item.title}`)
+                        .map((item) => item.title)
                         .join(' · ')
                 )
             );
@@ -921,6 +974,7 @@
             button.addEventListener('click', () => $(button.dataset.close).close());
         });
         $('campaign-form').addEventListener('submit', createCampaign);
+        $('campaign-edit-form').addEventListener('submit', saveCampaignEdit);
         $('stream-add').addEventListener('click', () => openStreamDialog(null));
         $('stream-form').addEventListener('submit', saveStream);
         $('elective-add').addEventListener('click', () => openElectiveDialog(null));

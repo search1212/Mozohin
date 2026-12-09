@@ -8,16 +8,37 @@ from pydantic import BaseModel, ConfigDict, Field
 class SubmissionIn(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    stream_id: int
+    stream_id: int | None = None
+    course: int | None = None
+    group_code: str | None = None
     full_name: str
+    elective_id: int | None = None
     priorities: list[int] = Field(default_factory=list)
     accept_terms: bool = True
+
+    def elective_ids(self) -> list[int]:
+        if self.elective_id is not None:
+            return [int(self.elective_id)]
+        return [int(item) for item in self.priorities]
 
 
 class PrioritiesIn(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
+    elective_id: int | None = None
     priorities: list[int] = Field(default_factory=list)
+
+    def elective_ids(self) -> list[int]:
+        if self.elective_id is not None:
+            return [int(self.elective_id)]
+        return [int(item) for item in self.priorities]
+
+
+class StudentLoginIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    full_name: str
+    group_code: str
 
 
 class LoginIn(BaseModel):
@@ -30,6 +51,14 @@ class CampaignIn(BaseModel):
     title: str
     opens_at: int | None = None
     closes_at: int
+
+
+class CampaignPatch(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    title: str | None = None
+    opens_at: int | None = None
+    closes_at: int | None = None
 
 
 class StreamIn(BaseModel):

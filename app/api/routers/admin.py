@@ -13,6 +13,7 @@ from app.api.deps import get_db, require_admin
 from app.api.schemas import (
     AssignmentIn,
     CampaignIn,
+    CampaignPatch,
     ElectiveIn,
     ImportPreviewIn,
     ImportSaveIn,
@@ -100,6 +101,19 @@ async def api_state(db: Db, _: Admin) -> dict:
 @router.post("/api/admin/campaigns")
 async def create_campaign(payload: CampaignIn, db: Db, _: Admin) -> dict:
     return await campaigns.create_campaign(db, payload.model_dump())
+
+
+@router.patch("/api/admin/campaigns/{campaign_id}")
+async def update_campaign(campaign_id: int, payload: CampaignPatch, db: Db, _: Admin) -> dict:
+    return await campaigns.update_campaign(
+        db, campaign_id, payload.model_dump(exclude_unset=True)
+    )
+
+
+@router.delete("/api/admin/campaigns/{campaign_id}")
+async def delete_campaign(campaign_id: int, db: Db, _: Admin) -> dict:
+    await campaigns.delete_campaign(db, campaign_id)
+    return {"ok": True}
 
 
 @router.post("/api/admin/campaigns/{campaign_id}/open")

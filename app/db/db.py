@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS submissions (
     stream_id       INTEGER NOT NULL REFERENCES streams(id),
     full_name       TEXT    NOT NULL,
     normalized_name TEXT    NOT NULL,
+    group_code      TEXT    NOT NULL DEFAULT '',
     created_at      INTEGER NOT NULL DEFAULT (strftime('%s','now')),
     updated_at      INTEGER NOT NULL DEFAULT (strftime('%s','now')),
     UNIQUE (campaign_id, stream_id, normalized_name)
@@ -128,6 +129,18 @@ async def connect(path: Path | str) -> aiosqlite.Connection:
     return db
 
 
+async def _migrate(db: aiosqlite.Connection) -> None:
+    """Догоняет схему существующей базы: добавляет недостающие колонки."""
+    async with db.execute("PRAGMA table_info(submissions)") as cur:
+        columns = {row["name"] for row in await cur.fetchall()}
+    if "group_code" not in columns:
+        await db.execute(
+            "ALTER TABLE submissions ADD COLUMN group_code TEXT NOT NULL DEFAULT ''"
+        )
+        await db.commit()
+        log.info("схема обновлена: submissions.group_code")
+
+
 async def init_db(path: Path | str) -> None:
     """Применяет схему и заполняет стартовые данные."""
     from app.db.seed import seed_database
@@ -136,6 +149,7 @@ async def init_db(path: Path | str) -> None:
     try:
         await db.executescript(SCHEMA)
         await db.commit()
+        await _migrate(db)
         await seed_database(db)
     finally:
         await db.close()

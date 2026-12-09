@@ -1,4 +1,4 @@
-"""Заявки студентов: валидация выбора и сериализация."""
+"""Заявки студентов: вход по ФИО и группе, проверка выбора, сериализация."""
 
 from __future__ import annotations
 
@@ -6,9 +6,10 @@ import logging
 
 import aiosqlite
 
-from app.config import settings
 from app.db import repo
+from app.db.seed import course_number
 from app.services import electives as electives_service
+from app.services import streams as streams_service
 from app.services.common import normalize_name, validate_name
 from app.services.errors import ServiceError
 
@@ -16,18 +17,59 @@ log = logging.getLogger(__name__)
 
 
 def serialize_submission(submission: dict) -> dict:
+    entry_year = submission.get("stream_entry_year")
+    priorities = submission.get("priorities", [])
     return {
         "id": int(submission["id"]),
         "full_name": submission["full_name"],
+        "group_code": submission.get("group_code") or submission["stream_code"],
         "stream": {
             "id": int(submission["stream_id"]),
             "code": submission["stream_code"],
             "title": submission.get("stream_title", ""),
+            "course": course_number(int(entry_year)) if entry_year is not None else None,
         },
-        "priorities": submission.get("priorities", []),
+        "priorities": priorities,
+        "elective": (
+            {
+                "id": int(priorities[0]["elective_id"]),
+                "title": priorities[0]["title"],
+            }
+            if priorities
+            else None
+        ),
         "created_at": int(submission["created_at"]),
         "updated_at": int(submission["updated_at"]),
     }
+
+
+async def _resolve_stream(
+    db: aiosqlite.Connection,
+    *,
+    stream_id: int | None,
+    group_code: str | None,
+) -> tuple[dict | None, int | None]:
+    """Находит поток по группе вида `23-ИСбо-1` или по id.
+
+    Возвращает (поток, номер группы). Номер группы нужен только для отображения.
+    """
+    if group_code:
+        base, group = streams_service.split_group_code(group_code)
+        stream = await repo.get_stream_by_code(db, base)
+        if not stream:
+            lowered = base.lower()
+            stream = next(
+                (
+                    item
+                    for item in await repo.list_streams(db)
+                    if item["code"].lower() == lowered
+                ),
+                None,
+            )
+        return stream, group
+    if stream_id:
+        return await repo.get_stream(db, stream_id), None
+    return None, None
 
 
 async def _open_campaign(db: aiosqlite.Connection) -> dict:
@@ -41,51 +83,124 @@ async def _open_campaign(db: aiosqlite.Connection) -> dict:
     return campaign
 
 
-async def _validate_choices(
-    db: aiosqlite.Connection, stream_id: int, elective_ids: list[int]
-) -> None:
-    if len(elective_ids) != settings.max_choices:
-        raise ServiceError(
-            "choices_invalid",
-            f"Нужно выбрать ровно {settings.max_choices} разных электива",
-        )
-    if len(set(elective_ids)) != len(elective_ids):
-        raise ServiceError("choices_invalid", "Элективы в приоритетах не должны повторяться")
+def _single_choice(elective_ids: list[int]) -> int:
+    if len(elective_ids) != 1:
+        raise ServiceError("choices_invalid", "Выберите ровно один электив")
+    return int(elective_ids[0])
 
+
+async def _validate_choice(
+    db: aiosqlite.Connection,
+    *,
+    campaign_id: int,
+    stream_id: int,
+    elective_id: int,
+    exclude_submission_id: int | None = None,
+) -> tuple[int, int | None]:
+    """Проверяет доступность электива и свободное место.
+
+    Возвращает (лимит, поток_для_учёта_мест): None — квота общая для всех потоков.
+    """
     available = {
         int(elective["id"])
         for elective in await electives_service.catalog_for_stream(db, stream_id)
     }
-    missing = [elective_id for elective_id in elective_ids if elective_id not in available]
-    if missing:
+    if elective_id not in available:
         raise ServiceError(
             "elective_unavailable", "Электив недоступен для вашего потока", status=400
         )
 
+    info = await repo.capacity_info(db, elective_id, stream_id)
+    if not info:
+        raise ServiceError(
+            "elective_unavailable", "Электив недоступен для вашего потока", status=400
+        )
+    limit, stream_scoped = info
+    scope = stream_id if stream_scoped else None
+    used = await repo.choice_count(
+        db,
+        campaign_id,
+        elective_id,
+        stream_id=scope,
+        exclude_submission_id=exclude_submission_id,
+    )
+    if used >= limit:
+        raise ServiceError("elective_full", "На элективе закончились свободные места", status=409)
+    return limit, scope
+
 
 async def submit(
-    db: aiosqlite.Connection, *, stream_id: int, full_name: str, elective_ids: list[int]
+    db: aiosqlite.Connection,
+    *,
+    stream_id: int | None,
+    full_name: str,
+    elective_ids: list[int],
+    course: int | None = None,
+    group_code: str | None = None,
 ) -> tuple[dict, bool]:
     campaign = await _open_campaign(db)
-    stream = await repo.get_stream(db, stream_id)
+    stream, group = await _resolve_stream(db, stream_id=stream_id, group_code=group_code)
     if not stream or not stream["is_active"]:
+        if group_code:
+            raise ServiceError(
+                "group_code_invalid",
+                "Группа не найдена: проверьте формат и номер группы",
+            )
         raise ServiceError("stream_required", "Выберите группу")
+
+    if course is not None and course_number(int(stream["entry_year"])) != int(course):
+        raise ServiceError(
+            "group_code_invalid",
+            "Группа не найдена: проверьте формат и номер группы",
+        )
 
     try:
         clean_name = validate_name(full_name)
     except ValueError as exc:
         raise ServiceError("name_invalid", "Укажите ФИО полностью") from exc
 
-    await _validate_choices(db, stream_id, elective_ids)
+    elective_id = _single_choice(elective_ids)
+    resolved_stream_id = int(stream["id"])
+    campaign_id = int(campaign["id"])
 
+    normalized = normalize_name(clean_name)
+    existing = await repo.find_submission(
+        db,
+        campaign_id=campaign_id,
+        stream_id=resolved_stream_id,
+        normalized_name=normalized,
+    )
+    exclude_id = int(existing["id"]) if existing else None
+    limit, scope = await _validate_choice(
+        db,
+        campaign_id=campaign_id,
+        stream_id=resolved_stream_id,
+        elective_id=elective_id,
+        exclude_submission_id=exclude_id,
+    )
+
+    display_group = f"{stream['code']}-{group}" if group else stream["code"]
     submission_id, created = await repo.upsert_submission(
         db,
-        campaign_id=int(campaign["id"]),
-        stream_id=stream_id,
+        campaign_id=campaign_id,
+        stream_id=resolved_stream_id,
         full_name=clean_name,
-        normalized_name=normalize_name(clean_name),
+        normalized_name=normalized,
+        group_code=display_group,
     )
-    await repo.set_priorities(db, submission_id, elective_ids)
+    placed = await repo.set_choice(
+        db,
+        submission_id=submission_id,
+        elective_id=elective_id,
+        campaign_id=campaign_id,
+        limit=limit,
+        stream_id=scope,
+    )
+    if not placed:
+        if created:
+            await repo.delete_submission(db, submission_id)
+        raise ServiceError("elective_full", "На элективе закончились свободные места", status=409)
+
     payload = await repo.submission_payload(db, submission_id)
     if not payload:
         raise ServiceError("submission_failed", "Не удалось сохранить заявку", status=500)
@@ -95,16 +210,69 @@ async def submit(
 async def update_priorities(
     db: aiosqlite.Connection, submission_id: int, elective_ids: list[int]
 ) -> dict:
-    await _open_campaign(db)
+    campaign = await _open_campaign(db)
     submission = await repo.get_submission(db, submission_id)
     if not submission:
         raise ServiceError("submission_not_found", "Заявка не найдена", status=404)
-    await _validate_choices(db, int(submission["stream_id"]), elective_ids)
-    await repo.set_priorities(db, submission_id, elective_ids)
+
+    elective_id = _single_choice(elective_ids)
+    limit, scope = await _validate_choice(
+        db,
+        campaign_id=int(campaign["id"]),
+        stream_id=int(submission["stream_id"]),
+        elective_id=elective_id,
+        exclude_submission_id=submission_id,
+    )
+    placed = await repo.set_choice(
+        db,
+        submission_id=submission_id,
+        elective_id=elective_id,
+        campaign_id=int(campaign["id"]),
+        limit=limit,
+        stream_id=scope,
+    )
+    if not placed:
+        raise ServiceError("elective_full", "На элективе закончились свободные места", status=409)
+
     payload = await repo.submission_payload(db, submission_id)
     if not payload:
         raise ServiceError("submission_not_found", "Заявка не найдена", status=404)
     return serialize_submission(payload)
+
+
+async def login(
+    db: aiosqlite.Connection, *, full_name: str, group_code: str
+) -> dict | None:
+    """Ищет уже существующую заявку по ФИО и группе (вход в личный кабинет)."""
+    from app.services import campaigns
+
+    campaign = await campaigns.get_current(db)
+    if not campaign:
+        return None
+
+    stream, _group = await _resolve_stream(db, stream_id=None, group_code=group_code)
+    if not stream or not stream["is_active"]:
+        raise ServiceError(
+            "group_code_invalid",
+            "Группа не найдена: проверьте формат и номер группы",
+        )
+
+    try:
+        clean_name = validate_name(full_name)
+    except ValueError as exc:
+        raise ServiceError("name_invalid", "Укажите ФИО полностью") from exc
+
+    existing = await repo.find_submission(
+        db,
+        campaign_id=int(campaign["id"]),
+        stream_id=int(stream["id"]),
+        normalized_name=normalize_name(clean_name),
+    )
+    if not existing:
+        return None
+
+    payload = await repo.submission_payload(db, int(existing["id"]))
+    return serialize_submission(payload) if payload else None
 
 
 async def get_for_student(db: aiosqlite.Connection, submission_id: int) -> dict | None:

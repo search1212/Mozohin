@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import HTMLResponse
 
 from app.api.deps import get_db
-from app.api.schemas import PrioritiesIn, SubmissionIn
+from app.api.schemas import PrioritiesIn, StudentLoginIn, SubmissionIn
 from app.config import settings
 from app.db import repo
 from app.services import campaigns
@@ -33,6 +33,18 @@ async def build_catalog(db: aiosqlite.Connection) -> dict:
     campaign = await campaigns.get_current(db)
     streams = await streams_service.list_streams(db, active_only=True)
 
+    campaign_id = int(campaign["id"]) if campaign else None
+    live = bool(campaign and campaign["status"] == "open")
+    global_counts: dict[int, int] = {}
+    stream_counts: dict[int, dict[int, int]] = {}
+    if live and campaign_id is not None:
+        global_counts = await repo.choice_counts(db, campaign_id)
+        for stream in streams:
+            stream_id = int(stream["id"])
+            stream_counts[stream_id] = await repo.choice_counts(
+                db, campaign_id, stream_id=stream_id
+            )
+
     merged: dict[int, dict] = {}
     for stream in streams:
         stream_id = int(stream["id"])
@@ -54,10 +66,18 @@ async def build_catalog(db: aiosqlite.Connection) -> dict:
                 }
                 merged[elective_id] = entry
             entry["stream_ids"].append(stream_id)
+
+            enrolled = int(elective["enrolled"])
+            if live:
+                if elective["stream_scoped"]:
+                    enrolled = stream_counts.get(stream_id, {}).get(elective_id, 0)
+                else:
+                    enrolled = global_counts.get(elective_id, 0)
+            limit = int(elective["limit"])
             entry["stream_data"][str(stream_id)] = {
-                "limit": int(elective["limit"]),
-                "enrolled": int(elective["enrolled"]),
-                "remaining": int(elective["remaining"]),
+                "limit": limit,
+                "enrolled": enrolled,
+                "remaining": max(0, limit - enrolled),
             }
 
     return {
@@ -90,13 +110,38 @@ async def api_catalog(db: Db) -> dict:
     return await build_catalog(db)
 
 
+@router.post("/api/student/login")
+async def student_login(payload: StudentLoginIn, response: Response, db: Db) -> dict:
+    """Вход по ФИО и группе: поднимает уже сохранённый выбор, если он есть."""
+    submission = await submissions_service.login(
+        db, full_name=payload.full_name, group_code=payload.group_code
+    )
+    if submission:
+        response.set_cookie(
+            STUDENT_COOKIE,
+            student_token(submission["id"]),
+            max_age=COOKIE_MAX_AGE,
+            httponly=True,
+            samesite="lax",
+        )
+    return {"submission": submission}
+
+
+@router.post("/api/student/logout")
+async def student_logout(response: Response) -> dict:
+    response.delete_cookie(STUDENT_COOKIE)
+    return {"ok": True}
+
+
 @router.post("/api/submissions")
 async def create_submission(payload: SubmissionIn, response: Response, db: Db) -> dict:
     submission, created = await submissions_service.submit(
         db,
         stream_id=payload.stream_id,
         full_name=payload.full_name,
-        elective_ids=payload.priorities,
+        elective_ids=payload.elective_ids(),
+        course=payload.course,
+        group_code=payload.group_code,
     )
     response.set_cookie(
         STUDENT_COOKIE,
@@ -131,7 +176,9 @@ async def update_my_submission(payload: PrioritiesIn, request: Request, db: Db) 
     submission_id = student_id(request.cookies.get(STUDENT_COOKIE))
     if not submission_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="submission_not_found")
-    submission = await submissions_service.update_priorities(db, submission_id, payload.priorities)
+    submission = await submissions_service.update_priorities(
+        db, submission_id, payload.elective_ids()
+    )
     return {"submission": submission}
 
 

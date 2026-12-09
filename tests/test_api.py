@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -32,7 +34,14 @@ def test_catalog_and_submission_flow(client: TestClient) -> None:
     assert len(electives) >= 3
     ids = [elective["id"] for elective in electives[:3]]
 
-    short = client.post(
+    empty = client.post(
+        "/api/submissions",
+        json={"stream_id": stream["id"], "full_name": "Иванов Иван Иванович"},
+    )
+    assert empty.status_code == 400
+    assert empty.json()["detail"] == "choices_invalid"
+
+    multiple = client.post(
         "/api/submissions",
         json={
             "stream_id": stream["id"],
@@ -40,42 +49,60 @@ def test_catalog_and_submission_flow(client: TestClient) -> None:
             "priorities": ids[:2],
         },
     )
-    assert short.status_code == 400
-    assert short.json()["detail"] == "choices_invalid"
+    assert multiple.status_code == 400
+    assert multiple.json()["detail"] == "choices_invalid"
 
-    duplicated = client.post(
+    created = client.post(
         "/api/submissions",
         json={
             "stream_id": stream["id"],
             "full_name": "Иванов Иван Иванович",
-            "priorities": [ids[0], ids[0], ids[1]],
+            "elective_id": ids[0],
         },
-    )
-    assert duplicated.status_code == 400
-
-    created = client.post(
-        "/api/submissions",
-        json={"stream_id": stream["id"], "full_name": "Иванов Иван Иванович", "priorities": ids},
     )
     assert created.status_code == 201
     submission = created.json()["submission"]
-    assert [item["elective_id"] for item in submission["priorities"]] == ids
+    assert submission["elective"]["id"] == ids[0]
+    assert [item["elective_id"] for item in submission["priorities"]] == [ids[0]]
 
     me = client.get("/api/submissions/me")
     assert me.status_code == 200
     assert me.json()["submission"]["full_name"] == "Иванов Иван Иванович"
 
-    reordered = client.put("/api/submissions/me", json={"priorities": ids[::-1]})
-    assert reordered.status_code == 200
-    assert [item["elective_id"] for item in reordered.json()["submission"]["priorities"]] == ids[
-        ::-1
-    ]
+    changed = client.put("/api/submissions/me", json={"elective_id": ids[1]})
+    assert changed.status_code == 200
+    assert changed.json()["submission"]["elective"]["id"] == ids[1]
 
     same_person = client.post(
         "/api/submissions",
-        json={"stream_id": stream["id"], "full_name": "иванов иван иванович", "priorities": ids},
+        json={
+            "stream_id": stream["id"],
+            "full_name": "иванов иван иванович",
+            "priorities": [ids[2]],
+        },
     )
     assert same_person.status_code == 200
+    assert same_person.json()["submission"]["elective"]["id"] == ids[2]
+
+    login = client.post(
+        "/api/student/login",
+        json={
+            "full_name": "Иванов Иван Иванович",
+            "group_code": f"{stream['code']}-1",
+        },
+    )
+    assert login.status_code == 200
+    assert login.json()["submission"]["stream"]["id"] == stream["id"]
+
+    bad_login = client.post(
+        "/api/student/login",
+        json={"full_name": "Иванов Иван Иванович", "group_code": "99-НЕТ-1"},
+    )
+    assert bad_login.status_code == 400
+    assert bad_login.json()["detail"] == "group_code_invalid"
+
+    assert client.post("/api/student/logout").status_code == 200
+    assert client.get("/api/submissions/me").status_code == 404
 
 
 def test_admin_flow_and_distribution(client: TestClient) -> None:
@@ -94,13 +121,12 @@ def test_admin_flow_and_distribution(client: TestClient) -> None:
     names = ["Студент Первый Тестович", "Студент Второй Тестович"]
     for index, stream in enumerate(streams[:2]):
         electives = _electives_for(catalog, stream["id"])
-        ids = [elective["id"] for elective in electives[:3]]
         response = client.post(
             "/api/submissions",
             json={
                 "stream_id": stream["id"],
                 "full_name": names[index],
-                "priorities": ids,
+                "elective_id": electives[0]["id"],
             },
         )
         assert response.status_code == 201
@@ -130,11 +156,200 @@ def test_admin_flow_and_distribution(client: TestClient) -> None:
         json={
             "stream_id": streams[0]["id"],
             "full_name": "Поздний Студент Тестович",
-            "priorities": [e["id"] for e in _electives_for(catalog, streams[0]["id"])[:3]],
+            "elective_id": _electives_for(catalog, streams[0]["id"])[0]["id"],
         },
     )
     assert late.status_code == 409
     assert late.json()["detail"] == "campaign_closed"
+
+
+def test_campaign_crud_and_current_selection(client: TestClient) -> None:
+    client.post("/api/admin/login", json={"password": "secret"})
+    state = client.get("/api/admin/state").json()
+    active = state["current"]
+    assert active["status"] == "open"
+
+    future = int(time.time()) + 7 * 86400
+    created = client.post(
+        "/api/admin/campaigns",
+        json={"title": "Черновик новой кампании", "closes_at": future},
+    )
+    assert created.status_code == 200
+    draft = created.json()
+    assert draft["status"] == "draft"
+
+    # Черновик не должен скрывать идущую кампанию.
+    current = client.get("/api/admin/state").json()["current"]
+    assert current["id"] == active["id"]
+
+    patched = client.patch(
+        f"/api/admin/campaigns/{draft['id']}",
+        json={"title": "Обновлённый черновик", "opens_at": future - 86400},
+    )
+    assert patched.status_code == 200
+    assert patched.json()["title"] == "Обновлённый черновик"
+
+    # Открытую кампанию удалять нельзя.
+    forbidden = client.delete(f"/api/admin/campaigns/{active['id']}")
+    assert forbidden.status_code == 409
+    assert forbidden.json()["detail"] == "campaign_not_draft"
+
+    removed = client.delete(f"/api/admin/campaigns/{draft['id']}")
+    assert removed.status_code == 200
+    remaining = client.get("/api/admin/state").json()["campaigns"]
+    assert all(item["id"] != draft["id"] for item in remaining)
+
+
+def test_campaign_can_be_opened_after_closing_previous(client: TestClient) -> None:
+    client.post("/api/admin/login", json={"password": "secret"})
+    active = client.get("/api/admin/state").json()["current"]
+    client.post(f"/api/admin/campaigns/{active['id']}/close")
+
+    future = int(time.time()) + 7 * 86400
+    draft = client.post(
+        "/api/admin/campaigns",
+        json={"title": "Следующая кампания", "closes_at": future},
+    ).json()
+    current = client.get("/api/admin/state").json()["current"]
+    assert current["id"] == draft["id"]
+    assert current["status"] == "draft"
+
+    opened = client.post(f"/api/admin/campaigns/{draft['id']}/open")
+    assert opened.status_code == 200
+    assert opened.json()["status"] == "open"
+
+
+def test_submission_by_course_and_group_code(client: TestClient) -> None:
+    catalog = client.get("/api/catalog").json()
+    stream = next(
+        item for item in catalog["streams"] if len(_electives_for(catalog, item["id"])) >= 3
+    )
+    elective_id = _electives_for(catalog, stream["id"])[0]["id"]
+
+    # Курс вычисляется из группы; номер группы в конце не влияет на поток.
+    created = client.post(
+        "/api/submissions",
+        json={
+            "course": stream["course"],
+            "group_code": f"{stream['code'].lower()}-1",
+            "full_name": "Петров Пётр Петрович",
+            "elective_id": elective_id,
+        },
+    )
+    assert created.status_code == 201
+    submission = created.json()["submission"]
+    assert submission["stream"]["id"] == stream["id"]
+    assert submission["stream"]["course"] == stream["course"]
+    assert submission["group_code"] == f"{stream['code']}-1"
+
+    without_course = client.post(
+        "/api/submissions",
+        json={
+            "group_code": f"{stream['code']}-2",
+            "full_name": "Орлов Олег Олегович",
+            "elective_id": elective_id,
+        },
+    )
+    assert without_course.status_code == 201
+    assert without_course.json()["submission"]["stream"]["course"] == stream["course"]
+
+    wrong_course = 2 if stream["course"] != 2 else 3
+    mismatch = client.post(
+        "/api/submissions",
+        json={
+            "course": wrong_course,
+            "group_code": stream["code"],
+            "full_name": "Сидоров Сидор Сидорович",
+            "elective_id": elective_id,
+        },
+    )
+    assert mismatch.status_code == 400
+    assert mismatch.json()["detail"] == "group_code_invalid"
+
+    malformed = client.post(
+        "/api/submissions",
+        json={
+            "group_code": "23-ИСбо-не-номер",
+            "full_name": "Сидоров Сидор Сидорович",
+            "elective_id": elective_id,
+        },
+    )
+    assert malformed.status_code == 400
+    assert malformed.json()["detail"] == "group_code_invalid"
+
+
+def test_full_elective_is_rejected_and_freed_spot_returns(client: TestClient) -> None:
+    client.post("/api/admin/login", json={"password": "secret"})
+
+    stream = client.post(
+        "/api/admin/streams",
+        json={"code": "25-ИБбо", "title": "Поток для квот", "is_active": True},
+    ).json()
+    assert stream["course"] == 2
+
+    first_elective = client.post(
+        "/api/admin/electives",
+        json={
+            "title": "Электив с одним местом",
+            "capacity": 1,
+            "min_capacity": 0,
+            "links": [{"stream_id": stream["id"], "capacity": None}],
+        },
+    ).json()["elective"]
+    second_elective = client.post(
+        "/api/admin/electives",
+        json={
+            "title": "Запасной электив",
+            "capacity": 5,
+            "min_capacity": 0,
+            "links": [{"stream_id": stream["id"], "capacity": None}],
+        },
+    ).json()["elective"]
+
+    group = f"{stream['code']}-1"
+    first = client.post(
+        "/api/submissions",
+        json={
+            "group_code": group,
+            "full_name": "Первый Студент Тестович",
+            "elective_id": first_elective["id"],
+        },
+    )
+    assert first.status_code == 201
+
+    catalog = client.get("/api/catalog").json()
+    item = next(e for e in catalog["electives"] if e["id"] == first_elective["id"])
+    assert item["stream_data"][str(stream["id"])]["remaining"] == 0
+
+    full = client.post(
+        "/api/submissions",
+        json={
+            "group_code": group,
+            "full_name": "Второй Студент Тестович",
+            "elective_id": first_elective["id"],
+        },
+    )
+    assert full.status_code == 409
+    assert full.json()["detail"] == "elective_full"
+
+    changed = client.put(
+        "/api/submissions/me", json={"elective_id": second_elective["id"]}
+    )
+    assert changed.status_code == 200
+
+    catalog = client.get("/api/catalog").json()
+    item = next(e for e in catalog["electives"] if e["id"] == first_elective["id"])
+    assert item["stream_data"][str(stream["id"])]["remaining"] == 1
+
+    second = client.post(
+        "/api/submissions",
+        json={
+            "group_code": group,
+            "full_name": "Второй Студент Тестович",
+            "elective_id": first_elective["id"],
+        },
+    )
+    assert second.status_code == 201
 
 
 def test_admin_crud_and_manual_assignment(client: TestClient) -> None:
@@ -169,22 +384,12 @@ def test_admin_crud_and_manual_assignment(client: TestClient) -> None:
             "links": [{"stream_id": stream_id, "capacity": None}],
         },
     ).json()["elective"]
-    third = client.post(
-        "/api/admin/electives",
-        json={
-            "title": "Третий электив",
-            "capacity": 5,
-            "min_capacity": 0,
-            "links": [{"stream_id": stream_id, "capacity": None}],
-        },
-    ).json()["elective"]
-
     first = client.post(
         "/api/submissions",
         json={
             "stream_id": stream_id,
             "full_name": "Первый Студент Тестович",
-            "priorities": [elective_id, second["id"], third["id"]],
+            "elective_id": elective_id,
         },
     ).json()["submission"]
     second_submission = client.post(
@@ -192,7 +397,7 @@ def test_admin_crud_and_manual_assignment(client: TestClient) -> None:
         json={
             "stream_id": stream_id,
             "full_name": "Второй Студент Тестович",
-            "priorities": [elective_id, second["id"], third["id"]],
+            "elective_id": second["id"],
         },
     ).json()["submission"]
 

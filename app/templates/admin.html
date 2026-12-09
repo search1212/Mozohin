@@ -112,6 +112,38 @@
     </section>
 </div>
 
+<dialog class="dialog" id="campaign-dialog">
+    <div class="dialog-body">
+        <div class="dialog-head">
+            <h3 id="campaign-dialog-title">Кампания</h3>
+            <button class="close-x" type="button" data-close="campaign-dialog">×</button>
+        </div>
+        <form id="campaign-edit-form">
+            <div class="form-grid">
+                <div class="field field-full">
+                    <label for="campaign-edit-title">Название</label>
+                    <input id="campaign-edit-title" type="text" required>
+                </div>
+                <div class="field">
+                    <label for="campaign-edit-opens">Открытие</label>
+                    <input id="campaign-edit-opens" type="datetime-local">
+                </div>
+                <div class="field">
+                    <label for="campaign-edit-closes">Закрытие</label>
+                    <input id="campaign-edit-closes" type="datetime-local">
+                </div>
+                <div class="field field-full">
+                    <div class="field-hint" id="campaign-edit-hint"></div>
+                </div>
+            </div>
+            <div class="dialog-actions">
+                <button class="btn btn-ghost" type="button" data-close="campaign-dialog">Отмена</button>
+                <button class="btn" type="submit">Сохранить</button>
+            </div>
+        </form>
+    </div>
+</dialog>
+
 <dialog class="dialog" id="stream-dialog">
     <div class="dialog-body">
         <div class="dialog-head">
@@ -121,9 +153,14 @@
         <form id="stream-form">
             <div class="form-grid">
                 <div class="field">
-                    <label for="stream-code">Код группы</label>
+                    <label for="stream-code">Шифр группы</label>
                     <input id="stream-code" type="text" placeholder="23-ИСбо" required>
                     <div class="field-hint">Год поступления и программа, например 23-ИСбо.</div>
+                </div>
+                <div class="field">
+                    <label for="stream-course">Курс обучения</label>
+                    <input id="stream-course" type="text" disabled value="Определится по шифру">
+                    <div class="field-hint">Курс студента определяется автоматически по году в шифре группы.</div>
                 </div>
                 <div class="field">
                     <label for="stream-title">Расшифровка</label>
@@ -189,9 +226,9 @@
                     <input id="e-notes" type="text">
                 </div>
                 <div class="field field-full">
-                    <label>Потоки и квоты</label>
+                    <label>Потоки</label>
                     <div id="e-links"></div>
-                    <div class="field-hint">Пустая квота — общая вместимость электива на все потоки.</div>
+                    <div class="field-hint">Отметьте потоки, которым доступен электив. Мест — общая вместимость электива.</div>
                 </div>
                 <div class="field field-full">
                     <label class="check" style="margin:0;">

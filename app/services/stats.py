@@ -16,11 +16,8 @@ log = logging.getLogger(__name__)
 CSV_HEADER = [
     "ФИО",
     "Поток",
-    "Приоритет 1",
-    "Приоритет 2",
-    "Приоритет 3",
+    "Выбранный электив",
     "Итоговый электив",
-    "Сработал приоритет",
     "Статус",
     "Ручное назначение",
 ]
@@ -175,22 +172,17 @@ async def build_csv(db: aiosqlite.Connection, campaign_id: int) -> str:
         assignment = assign_by_sub.get(submission_id)
         status = "лист ожидания"
         final = ""
-        priority_text = ""
         manual = ""
         if assignment and assignment["status"] == "assigned":
             status = "распределён"
             final = assignment["elective_title"] or ""
-            priority_text = str(assignment["priority"] or "")
             manual = "да" if assignment["is_manual"] else "нет"
         writer.writerow(
             [
                 submission["full_name"],
                 submission["stream_code"],
                 titles.get(1, ""),
-                titles.get(2, ""),
-                titles.get(3, ""),
                 final,
-                priority_text,
                 status,
                 manual,
             ]
@@ -200,6 +192,4 @@ async def build_csv(db: aiosqlite.Connection, campaign_id: int) -> str:
     writer.writerow(["заявок", stats["totals"]["submissions"]])
     writer.writerow(["распределено", stats["totals"]["assigned"]])
     writer.writerow(["лист ожидания", stats["totals"]["waitlist"]])
-    for priority, count in stats["totals"]["by_priority"].items():
-        writer.writerow([f"получили приоритет {priority}", count])
     return buffer.getvalue()

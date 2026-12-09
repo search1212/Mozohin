@@ -65,21 +65,27 @@
 | stream_id | INTEGER FK | |
 | full_name | TEXT NOT NULL | ФИО как ввёл студент |
 | normalized_name | TEXT NOT NULL | нижний регистр, `ё`→`е`, схлопнутые пробелы |
+| group_code | TEXT NOT NULL DEFAULT '' | группа студента, например `23-ИСбо-1` |
 | created_at | INTEGER NOT NULL | используется как тай-брейк |
 | updated_at | INTEGER NOT NULL | |
 
 Уникальность: `(campaign_id, stream_id, normalized_name)` — повторная отправка обновляет заявку.
 
-## priorities — приоритеты выбора
+## priorities — выбранный электив
+
+Таблица сохранена ради совместимости схемы, но теперь хранит одну строку на заявку:
+выбранный электив с `priority = 1`.
 
 | Поле | Тип | Описание |
 |---|---|---|
 | id | INTEGER PK | |
 | submission_id | INTEGER FK | ON DELETE CASCADE |
-| elective_id | INTEGER FK | |
-| priority | INTEGER | 1, 2 или 3 |
+| elective_id | INTEGER FK | выбранный электив |
+| priority | INTEGER | всегда `1` |
 
 Уникальность: `(submission_id, priority)` и `(submission_id, elective_id)`.
+Число текущих выборов (`priority = 1`) — источник правды для свободных мест до закрытия
+кампании; после закрытия — `assignments`.
 
 ## assignments — результат распределения
 
@@ -89,7 +95,7 @@
 | campaign_id | INTEGER FK | ON DELETE CASCADE |
 | submission_id | INTEGER FK UNIQUE | ON DELETE CASCADE |
 | elective_id | INTEGER FK NULL | NULL — лист ожидания |
-| priority | INTEGER NULL | какой приоритет удовлетворён |
+| priority | INTEGER NULL | `1` для автоназначения, `NULL` для листа ожидания |
 | status | TEXT NOT NULL | `assigned` / `waitlist` |
 | is_manual | INTEGER NOT NULL DEFAULT 0 | 1 — зафиксировано администратором |
 | created_at | INTEGER NOT NULL | |
