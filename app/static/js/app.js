@@ -479,7 +479,13 @@
             renderAll();
             if (state.closed) loadResult();
         } catch (exc) {
-            flash('Сеть недоступна. Попробуйте ещё раз.', 'error');
+            console.error(exc);
+            flash(
+                exc instanceof TypeError
+                    ? 'Сеть недоступна. Проверьте, что сервер запущен, и обновите страницу.'
+                    : 'Не удалось сохранить выбор. Обновите страницу и попробуйте снова.',
+                'error'
+            );
         } finally {
             state.busy = false;
         }
@@ -538,7 +544,10 @@
             renderAll();
             if (state.closed) loadResult();
         } catch (exc) {
-            error.textContent = 'Сеть недоступна. Попробуйте ещё раз.';
+            console.error(exc);
+            error.textContent = exc instanceof TypeError
+                ? 'Сеть недоступна. Проверьте, что сервер запущен, и обновите страницу.'
+                : 'Не удалось открыть кабинет. Обновите страницу и попробуйте снова.';
         } finally {
             button.disabled = false;
         }
