@@ -21,6 +21,7 @@ def serialize_submission(submission: dict) -> dict:
     priorities = submission.get("priorities", [])
     return {
         "id": int(submission["id"]),
+        "campaign_id": int(submission["campaign_id"]),
         "full_name": submission["full_name"],
         "group_code": submission.get("group_code") or submission["stream_code"],
         "stream": {
@@ -103,7 +104,9 @@ async def _validate_choice(
     """
     available = {
         int(elective["id"])
-        for elective in await electives_service.catalog_for_stream(db, stream_id)
+        for elective in await electives_service.catalog_for_stream(
+            db, stream_id, campaign_id=campaign_id, campaign_status="open"
+        )
     }
     if elective_id not in available:
         raise ServiceError(
@@ -129,6 +132,32 @@ async def _validate_choice(
     return limit, scope
 
 
+async def find_for_student(
+    db: aiosqlite.Connection,
+    *,
+    campaign_id: int,
+    stream_id: int,
+    full_name: str,
+    moodle_user_id: int | None = None,
+) -> dict | None:
+    """Ищет существующую заявку студента в указанной кампании."""
+    try:
+        clean_name = validate_name(full_name)
+    except ValueError:
+        return None
+    existing = await repo.find_submission(
+        db,
+        campaign_id=campaign_id,
+        stream_id=stream_id,
+        normalized_name=normalize_name(clean_name),
+        moodle_user_id=moodle_user_id,
+    )
+    if not existing:
+        return None
+    payload = await repo.submission_payload(db, int(existing["id"]))
+    return serialize_submission(payload) if payload else None
+
+
 async def submit(
     db: aiosqlite.Connection,
     *,
@@ -137,6 +166,8 @@ async def submit(
     elective_ids: list[int],
     course: int | None = None,
     group_code: str | None = None,
+    moodle_user_id: int | None = None,
+    moodle_username: str = "",
 ) -> tuple[dict, bool]:
     campaign = await _open_campaign(db)
     stream, group = await _resolve_stream(db, stream_id=stream_id, group_code=group_code)
@@ -169,6 +200,7 @@ async def submit(
         campaign_id=campaign_id,
         stream_id=resolved_stream_id,
         normalized_name=normalized,
+        moodle_user_id=moodle_user_id,
     )
     exclude_id = int(existing["id"]) if existing else None
     limit, scope = await _validate_choice(
@@ -187,6 +219,8 @@ async def submit(
         full_name=clean_name,
         normalized_name=normalized,
         group_code=display_group,
+        moodle_user_id=moodle_user_id,
+        moodle_username=moodle_username,
     )
     placed = await repo.set_choice(
         db,
@@ -212,8 +246,8 @@ async def update_priorities(
 ) -> dict:
     campaign = await _open_campaign(db)
     submission = await repo.get_submission(db, submission_id)
-    if not submission:
-        raise ServiceError("submission_not_found", "Заявка не найдена", status=404)
+    if not submission or int(submission["campaign_id"]) != int(campaign["id"]):
+        raise ServiceError("submission_not_found", "Заявка не найдена — войдите заново", status=404)
 
     elective_id = _single_choice(elective_ids)
     limit, scope = await _validate_choice(

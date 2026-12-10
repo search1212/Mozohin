@@ -19,13 +19,90 @@
                 <circle cx="12" cy="7" r="4"/>
             </svg>
         </div>
-        <div class="login-kicker">Электив.ИВИТШ</div>
-        <h1 class="login-title">Вход в личный кабинет</h1>
-        <p class="login-subtitle">
-            Введите ФИО и номер группы — покажем элективы, доступные вашему потоку.
+        <div class="login-kicker">Высшая ИТ-школа КГУ · СДО Moodle</div>
+        <h1 class="login-title">Выбор элективной дисциплины</h1>
+        <p class="login-subtitle" id="login-subtitle">
+            {% if catalog.auth_mode == 'sdo' %}
+            Войдите под учётной записью <b>СДО КГУ</b> — ФИО и учебная группа подтянутся автоматически.
+            {% else %}
+            Введите ФИО и учебную группу, чтобы открыть список дисциплин вашего потока.
+            {% endif %}
         </p>
 
-        <form id="login-form" class="login-form" autocomplete="off">
+        <form id="sdo-login-form" class="login-form" autocomplete="on" {% if catalog.auth_mode != 'sdo' %}hidden{% endif %}>
+            <div class="field">
+                <label for="login-username">Логин СДО (sdo.kosgos.ru)</label>
+                <div class="input-icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M20 21a8 8 0 0 0-16 0"/>
+                        <circle cx="12" cy="7" r="4"/>
+                    </svg>
+                    <input id="login-username" type="text" placeholder="Логин в СДО КГУ"
+                           autocomplete="username" required>
+                </div>
+            </div>
+
+            <div class="field">
+                <label for="login-password">Пароль</label>
+                <div class="input-icon input-password-wrap">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="4" y="11" width="16" height="10" rx="2"/>
+                        <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+                    </svg>
+                    <input id="login-password" type="password" placeholder="Пароль от СДО"
+                           autocomplete="current-password" required>
+                    <button class="password-toggle" id="toggle-password" type="button"
+                            aria-label="Показать пароль" title="Показать пароль">👁</button>
+                </div>
+            </div>
+
+            <button class="btn btn-block login-submit" id="sdo-login-submit" type="submit">
+                <span>Войти через СДО КГУ</span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M5 12h14M13 6l6 6-6 6"/>
+                </svg>
+            </button>
+            <div class="login-help-row">
+                <span class="field-hint" style="margin:0;">Пароль не сохраняется на сайте</span>
+                <a class="login-forgot-link" href="{{ catalog.moodle_url }}/login/forgot_password.php"
+                   target="_blank" rel="noopener noreferrer">Забыли пароль?</a>
+            </div>
+            <div class="form-error" id="sdo-login-error"></div>
+        </form>
+
+        <form id="sdo-group-form" class="login-form" autocomplete="off" hidden>
+            <div class="sdo-verified-box">
+                <span class="sdo-verified-label">✓ Профиль подтверждён в СДО КГУ</span>
+                <strong id="sdo-verified-name"></strong>
+            </div>
+            <div class="field">
+                <label for="sdo-group-input">Учебная группа</label>
+                <div class="input-icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="3" y="5" width="18" height="14" rx="2"/>
+                        <path d="M7 9h4M7 13h6M16 9h1M16 13h1"/>
+                    </svg>
+                    <input id="sdo-group-input" type="text" placeholder="24-ИСбо-1"
+                           autocomplete="off" required>
+                </div>
+                <div class="field-hint">
+                    В профиле СДО не указана группа. Укажите шифр своей группы, например <b>24-ИСбо-1</b>.
+                </div>
+            </div>
+            <button class="btn btn-block login-submit" id="sdo-group-submit" type="submit">
+                <span>Продолжить к дисциплинам</span>
+            </button>
+            <button class="btn btn-ghost btn-block" id="sdo-reset-login" type="button" style="margin-top:8px;">
+                Войти другим аккаунтом
+            </button>
+            <div class="form-error" id="sdo-group-error"></div>
+        </form>
+
+        <form id="login-form" class="login-form" autocomplete="off" {% if catalog.auth_mode == 'sdo' %}hidden{% endif %}>
             <div class="field">
                 <label for="login-name">ФИО студента</label>
                 <div class="input-icon">
@@ -40,23 +117,23 @@
             </div>
 
             <div class="field">
-                <label for="login-group">Группа</label>
+                <label for="login-group">Учебная группа</label>
                 <div class="input-icon">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
                          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <rect x="3" y="5" width="18" height="14" rx="2"/>
                         <path d="M7 9h4M7 13h6M16 9h1M16 13h1"/>
                     </svg>
-                    <input id="login-group" type="text" placeholder="23-ИСбо-1"
+                    <input id="login-group" type="text" placeholder="24-ИСбо-1"
                            autocomplete="off" required>
                 </div>
                 <div class="field-hint">
-                    Формат: год-программа-номер группы, например <b>23-ИСбо-1</b>.
+                    Формат: год-программа-номер группы, например <b>24-ИСбо-1</b>.
                 </div>
             </div>
 
             <button class="btn btn-block login-submit" id="login-submit" type="submit">
-                <span>Войти</span>
+                <span>Перейти к дисциплинам</span>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M5 12h14M13 6l6 6-6 6"/>
@@ -68,64 +145,32 @@
         <div class="login-note" id="login-note"></div>
     </div>
 
-    <a class="login-admin-link" href="/admin">Вход для администратора</a>
+    <a class="login-admin-link" href="/admin">Панель администратора</a>
 </section>
 
-<div id="app-view" hidden>
-    <div class="banner" id="banner">
-        <div class="banner-icon">!</div>
-        <div class="banner-text" id="banner-text">
-            Загрузка условий кампании…
+<div id="app-view" class="catalog-page" hidden>
+    <div class="status-strip" id="banner">
+        <div class="status-strip-main">
+            <span class="status-dot" aria-hidden="true"></span>
+            <div class="banner-text" id="banner-text">Загрузка условий кампании…</div>
         </div>
+        <div class="status-choice-pill" id="current-choice-pill"></div>
     </div>
 
-    <div class="layout">
-        <section>
-            <h1 class="section-title">Каталог элективов</h1>
-            <div class="catalog-grid" id="catalog"></div>
-            <div class="empty" id="catalog-empty">
-                Покажем доступные элективы вашего потока.
-            </div>
-        </section>
+    <div class="result-banner" id="result-card" hidden></div>
 
-        <aside class="form-panel">
-            <h1 class="section-title">Мой выбор</h1>
+    <header class="catalog-header">
+        <div>
+            <h1 class="section-title">Элективные дисциплины</h1>
+            <p class="catalog-lead" id="catalog-subtitle">
+                Ознакомьтесь с программой курсов и выберите одну дисциплину на семестр.
+            </p>
+        </div>
+    </header>
 
-            <div class="card profile-card" id="profile-card">
-                <div class="profile-head">
-                    <div class="profile-avatar" id="profile-avatar">—</div>
-                    <div class="profile-head-text">
-                        <div class="profile-name" id="profile-name"></div>
-                        <div class="profile-sub" id="profile-sub"></div>
-                    </div>
-                </div>
-
-                <dl class="info-list">
-                    <div class="info-row">
-                        <dt>ФИО</dt>
-                        <dd id="profile-fullname">—</dd>
-                    </div>
-                    <div class="info-row">
-                        <dt>Курс обучения</dt>
-                        <dd id="profile-course">—</dd>
-                    </div>
-                    <div class="info-row">
-                        <dt>Группа</dt>
-                        <dd id="profile-group">—</dd>
-                    </div>
-                </dl>
-
-                <div class="choice-box" id="choice-box">
-                    <span class="choice-label">Выбранный электив</span>
-                    <strong class="choice-title" id="profile-elective">Пока не выбран</strong>
-                    <div class="field-hint" id="choice-hint">
-                        Нажмите «Выбрать» на карточке доступного электива.
-                    </div>
-                </div>
-            </div>
-
-            <div class="card result-card" id="result-card" hidden></div>
-        </aside>
+    <div class="course-list" id="catalog"></div>
+    <div class="empty" id="catalog-empty" hidden>
+        Покажем доступные элективы вашего потока.
     </div>
 </div>
 
@@ -133,28 +178,29 @@
 
 <dialog class="dialog dialog-wide" id="elective-dialog">
     <div class="dialog-body">
-        <div class="dialog-head">
-            <div class="chips" id="modal-chips"></div>
-            <button class="close-x" type="button" id="modal-x">×</button>
+        <div class="modal-hero">
+            <img class="modal-cover" id="modal-cover" src="/static/img/electives/default.svg" alt="">
+            <div class="modal-hero-text">
+                <div class="modal-kicker" id="modal-kicker">Элективная дисциплина</div>
+                <h2 id="modal-title"></h2>
+                <p class="meta" id="modal-teacher"></p>
+            </div>
+            <button class="close-x" type="button" id="modal-x" aria-label="Закрыть">×</button>
         </div>
 
-        <h2 id="modal-title"></h2>
-
         <div class="modal-scroll">
-            <p class="meta" id="modal-teacher"></p>
-
             <div class="quota modal-quota" id="modal-quota"></div>
 
             <div class="modal-description" id="modal-description"></div>
 
-            <div id="modal-bio-wrap" hidden>
+            <div class="modal-bio-box" id="modal-bio-wrap" hidden>
                 <h4 class="modal-subtitle">О преподавателе</h4>
                 <p class="modal-bio" id="modal-bio"></p>
             </div>
         </div>
 
         <div class="modal-actions">
-            <button class="btn" type="button" id="modal-choose">Выбрать этот электив</button>
+            <button class="btn" type="button" id="modal-choose">Записаться на дисциплину</button>
             <button class="btn btn-ghost" type="button" id="modal-close">Закрыть</button>
         </div>
     </div>
@@ -163,5 +209,5 @@
 
 {% block scripts %}
 <script id="catalog-data" type="application/json">{{ catalog | tojson }}</script>
-<script src="/static/js/app.js?v=3"></script>
+<script src="/static/js/app.js?v=5"></script>
 {% endblock %}

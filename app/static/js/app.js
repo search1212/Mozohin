@@ -1,7 +1,8 @@
-/* Главная страница: вход по ФИО и группе, каталог и выбор одного электива. */
+/* Главная страница: вход по ФИО и группе, список дисциплин и запись на один курс. */
 (() => {
     'use strict';
 
+    const DEFAULT_COVER = '/static/img/electives/default.svg';
     let data = JSON.parse(document.getElementById('catalog-data').textContent);
     const byId = (id) => document.getElementById(id);
     const modal = byId('elective-dialog');
@@ -13,6 +14,7 @@
         course: null,
         closed: !data.campaign || data.campaign.status !== 'open',
         modalElectiveId: null,
+        sdoTicket: null,
         busy: false,
     };
 
@@ -38,19 +40,26 @@
         flashTimer = setTimeout(() => box.classList.remove('show'), 3200);
     }
 
-    function errorText(code) {
+    function errorText(code, fallbackMessage) {
         const map = {
-            stream_required: 'Выберите группу',
-            group_code_invalid: 'Группа не найдена: проверьте формат, например 23-ИСбо-1',
-            name_invalid: 'Укажите ФИО полностью: фамилия и имя',
-            choices_invalid: 'Выберите один электив',
-            elective_full: 'На этом элективе уже закончились места',
-            elective_unavailable: 'Электив недоступен для вашего потока',
-            submission_not_found: 'Сначала войдите в личный кабинет',
-            campaign_closed: 'Кампания закрыта, выбор больше не принимается',
-            campaign_missing: 'Кампания выбора ещё не создана',
+            stream_required: 'Выберите учебную группу',
+            group_code_invalid: 'Группа не найдена: проверьте формат, например 24-ИСбо-1',
+            name_invalid: 'Укажите ФИО полностью: минимум фамилия и имя',
+            choices_invalid: 'Выберите одну дисциплину',
+            elective_full: 'На этой дисциплине закончились свободные места',
+            elective_unavailable: 'Дисциплина недоступна для вашего потока',
+            submission_not_found: 'Сессия устарела — войдите заново',
+            campaign_closed: 'Приём заявок закрыт, изменения больше не принимаются',
+            campaign_missing: 'Кампания выбора ещё не запущена',
+            sdo_credentials_required: 'Введите логин и пароль СДО КГУ',
+            sdo_invalid_credentials: 'Неверный логин или пароль СДО КГУ',
+            sdo_unavailable: 'Сервер СДО КГУ временно недоступен. Попробуйте чуть позже.',
+            sdo_auth_required: 'Необходимо войти через учётную запись СДО КГУ',
+            sdo_ticket_expired: 'Сессия подтверждения истекла — войдите через СДО заново',
+            sdo_name_invalid: 'В профиле СДО не указаны полностью фамилия и имя',
+            sdo_group_missing: 'В профиле СДО не указана учебная группа',
         };
-        return map[code] || 'Не удалось сохранить выбор. Попробуйте ещё раз.';
+        return map[code] || fallbackMessage || 'Не удалось выполнить действие. Попробуйте ещё раз.';
     }
 
     /* ------------------------------------------------------------- группы */
@@ -81,6 +90,18 @@
         };
     }
 
+    function studentFromAuth(student, submission) {
+        if (submission && submission.stream) {
+            return studentFromSubmission(submission);
+        }
+        return {
+            full_name: student.full_name,
+            group_code: student.group_code,
+            streamId: Number(student.stream_id),
+            course: Number(student.course),
+        };
+    }
+
     function selectedElective() {
         return state.current && state.current.elective ? state.current.elective : null;
     }
@@ -90,16 +111,35 @@
         return elective ? Number(elective.id) : null;
     }
 
+    function coverUrl(elective) {
+        return (elective && elective.image_url) ? elective.image_url : DEFAULT_COVER;
+    }
+
     /* ------------------------------------------------------------- вид */
+
+    function resetSdoForms() {
+        state.sdoTicket = null;
+        const sdoMode = data.auth_mode !== 'manual';
+        const sdoForm = byId('sdo-login-form');
+        const groupForm = byId('sdo-group-form');
+        const manualForm = byId('login-form');
+        if (sdoForm) sdoForm.hidden = !sdoMode;
+        if (groupForm) groupForm.hidden = true;
+        if (manualForm) manualForm.hidden = sdoMode;
+        if (byId('sdo-login-error')) byId('sdo-login-error').textContent = '';
+        if (byId('sdo-group-error')) byId('sdo-group-error').textContent = '';
+        if (byId('login-error')) byId('login-error').textContent = '';
+    }
 
     function showLogin() {
         document.body.classList.add('login-mode');
         byId('login-view').hidden = false;
         byId('app-view').hidden = true;
         byId('header-user').hidden = true;
+        resetSdoForms();
         renderLoginNote();
-        const name = byId('login-name');
-        if (name && !name.value) name.focus();
+        const targetInput = data.auth_mode !== 'manual' ? byId('login-username') : byId('login-name');
+        if (targetInput && !targetInput.value) targetInput.focus();
     }
 
     function showApp() {
@@ -110,7 +150,14 @@
         const student = state.student;
         if (student) {
             const shortName = student.full_name.split(/\s+/).slice(0, 2).join(' ');
-            byId('user-chip').textContent = `${shortName} · ${student.group_code}`;
+            const courseLabel = student.course ? `${student.course} курс · ` : '';
+            byId('user-chip').textContent = `${shortName} · ${courseLabel}${student.group_code}`;
+            const sub = byId('catalog-subtitle');
+            if (sub) {
+                sub.textContent = state.closed
+                    ? `Поток ${student.group_code}. Приём заявок завершён.`
+                    : `Доступные дисциплины для группы ${student.group_code}. Выберите один курс — до закрытия кампании выбор можно изменить.`;
+            }
         }
     }
 
@@ -124,7 +171,7 @@
         }
         if (campaign.status !== 'open') {
             note.textContent =
-                `Кампания «${campaign.title}» закрыта. Войдите, чтобы увидеть свой результат.`;
+                `Кампания «${campaign.title}» завершена. Войдите, чтобы посмотреть итоговое распределение.`;
             return;
         }
         const closes = new Date(campaign.closes_at * 1000);
@@ -135,36 +182,55 @@
             minute: '2-digit',
         });
         note.textContent =
-            `Кампания «${campaign.title}». Приём выбора открыт до ${formatted}.`;
+            `Открыта кампания «${campaign.title}» — запись до ${formatted}.`;
     }
 
     function renderBanner() {
         const banner = byId('banner');
         const target = byId('banner-text');
+        const pill = byId('current-choice-pill');
         target.textContent = '';
+        pill.textContent = '';
 
         const campaign = data.campaign;
+        const chosen = selectedElective();
+
+        if (chosen) {
+            pill.className = 'status-choice-pill is-selected';
+            const check = document.createElement('span');
+            check.textContent = '✓ Вы записаны: ';
+            const strong = document.createElement('strong');
+            strong.textContent = chosen.title;
+            pill.append(check, strong);
+            pill.onclick = () => openElectiveModal(Number(chosen.id));
+            pill.title = 'Открыть описание выбранной дисциплины';
+        } else {
+            pill.className = 'status-choice-pill';
+            pill.textContent = state.closed ? 'Дисциплина не была выбрана' : 'Дисциплина пока не выбрана';
+            pill.onclick = null;
+            pill.title = '';
+        }
+
         if (!campaign) {
-            target.append('Кампания выбора ещё не создана. Следите за объявлениями деканата.');
+            banner.classList.add('is-closed');
+            target.append('Кампания выбора ещё не создана.');
             return;
         }
 
         if (campaign.status === 'closed' || state.closed) {
-            banner.classList.add('banner-closed');
-            target.append(`Кампания «${campaign.title}» закрыта. `);
-            target.append('Выбор зафиксирован, распределение сформировано.');
+            banner.classList.add('is-closed');
+            const strong = document.createElement('strong');
+            strong.textContent = `Кампания «${campaign.title}» завершена. `;
+            target.append(strong, 'Запись закрыта, сформировано распределение по группам.');
             return;
         }
 
-        banner.classList.remove('banner-closed');
-        target.append(`Кампания «${campaign.title}». `);
-        const strong = document.createElement('strong');
-        strong.append('До закрытия записи осталось: ');
-        const timer = document.createElement('span');
+        banner.classList.remove('is-closed');
+        const titleNode = document.createElement('span');
+        titleNode.textContent = `${campaign.title} · до закрытия: `;
+        const timer = document.createElement('strong');
         timer.id = 'countdown';
-        strong.append(timer);
-        target.append(strong);
-        target.append('. Каждый студент выбирает один электив.');
+        target.append(titleNode, timer);
         updateCountdown();
     }
 
@@ -188,43 +254,6 @@
         timer.textContent = parts.join(' ');
     }
 
-    function initials(fullName) {
-        const words = (fullName || '').trim().split(/\s+/).filter(Boolean);
-        const letters = words.slice(0, 2).map((word) => word.charAt(0).toUpperCase());
-        return letters.join('') || '—';
-    }
-
-    function renderProfile() {
-        const student = state.student;
-        if (!student) return;
-
-        byId('profile-avatar').textContent = initials(student.full_name);
-        byId('profile-name').textContent = student.full_name;
-        byId('profile-sub').textContent =
-            `${student.course} курс · ${student.group_code}`;
-        byId('profile-fullname').textContent = student.full_name;
-        byId('profile-course').textContent = `${student.course} курс`;
-        byId('profile-group').textContent = student.group_code;
-
-        const elective = selectedElective();
-        byId('profile-elective').textContent = elective
-            ? elective.title
-            : 'Пока не выбран';
-
-        const hint = byId('choice-hint');
-        const box = byId('choice-box');
-        box.classList.toggle('choice-made', Boolean(elective));
-        if (state.closed) {
-            hint.textContent = elective
-                ? 'Кампания закрыта, выбор зафиксирован.'
-                : 'Кампания закрыта, выбор не был сделан.';
-        } else if (elective) {
-            hint.textContent = 'Чтобы изменить выбор, нажмите «Выбрать» на другой карточке.';
-        } else {
-            hint.textContent = 'Нажмите «Выбрать» на карточке доступного электива.';
-        }
-    }
-
     /* ------------------------------------------------------------- каталог */
 
     function electivesForStream(streamId) {
@@ -244,105 +273,147 @@
         return entry;
     }
 
-    function makeCard(elective) {
-        const card = document.createElement('article');
+    function makeCourseRow(elective, index) {
+        const row = document.createElement('article');
         const isSelected = selectedId() === elective.id;
-        card.className = `card elective${isSelected ? ' selected' : ''}`;
-        card.dataset.elective = String(elective.id);
+        row.className = `course-row${isSelected ? ' is-selected' : ''}`;
+        row.dataset.elective = String(elective.id);
+
+        /* 1. Обложка */
+        const media = document.createElement('div');
+        media.className = 'course-media';
+        media.addEventListener('click', () => openElectiveModal(elective.id));
+
+        const img = document.createElement('img');
+        img.src = coverUrl(elective);
+        img.alt = elective.title;
+        img.loading = 'lazy';
+        img.addEventListener('error', () => {
+            if (img.src.indexOf(DEFAULT_COVER) === -1) img.src = DEFAULT_COVER;
+        });
+        media.append(img);
+
+        const num = document.createElement('span');
+        num.className = 'course-index';
+        num.textContent = String(index + 1).padStart(2, '0');
+        media.append(num);
+
+        /* 2. Контент */
+        const body = document.createElement('div');
+        body.className = 'course-body';
 
         if (isSelected) {
-            const ribbon = document.createElement('div');
-            ribbon.className = 'selected-ribbon';
-            ribbon.textContent = 'Выбрано';
-            card.append(ribbon);
+            const selectedTag = document.createElement('div');
+            selectedTag.className = 'course-selected-tag';
+            selectedTag.textContent = '✓ Ваша выбранная дисциплина';
+            body.append(selectedTag);
         }
 
-        const chips = document.createElement('div');
-        chips.className = 'chips';
-        ['Бакалавриат', 'Электив'].forEach((label) => {
-            const chip = document.createElement('span');
-            chip.className = 'chip';
-            chip.textContent = label;
-            chips.append(chip);
-        });
-        card.append(chips);
-
         const title = document.createElement('h3');
+        title.className = 'course-title';
         title.textContent = elective.title;
-        card.append(title);
+        title.addEventListener('click', () => openElectiveModal(elective.id));
+        body.append(title);
 
-        const teacher = document.createElement('p');
-        teacher.className = 'meta';
-        const teacherLabel = document.createElement('b');
-        teacherLabel.textContent = 'Преподаватель: ';
-        teacher.append(teacherLabel, elective.teacher || 'не указан');
-        card.append(teacher);
+        if (elective.teacher) {
+            const teacher = document.createElement('div');
+            teacher.className = 'course-teacher';
+            teacher.textContent = `Преподаватель: ${elective.teacher}`;
+            body.append(teacher);
+        }
 
-        const summary = document.createElement('p');
-        summary.className = 'summary';
-        summary.textContent = elective.short_description;
-        card.append(summary);
+        if (elective.short_description) {
+            const summary = document.createElement('p');
+            summary.className = 'course-summary';
+            summary.textContent = elective.short_description;
+            body.append(summary);
+        }
+
+        const moreBtn = document.createElement('button');
+        moreBtn.type = 'button';
+        moreBtn.className = 'course-more-link';
+        moreBtn.textContent = 'Программа курса и преподаватель →';
+        moreBtn.addEventListener('click', () => openElectiveModal(elective.id));
+        body.append(moreBtn);
+
+        /* 3. Блок квоты и действия */
+        const aside = document.createElement('div');
+        aside.className = 'course-aside';
 
         const quota = quotaFor(elective, state.streamId);
-        const quotaBox = document.createElement('div');
-        quotaBox.className = 'quota';
-        quotaBox.append(`Свободно: ${quota.remaining} из ${quota.limit} мест`);
+        const quotaWrap = document.createElement('div');
+        quotaWrap.className = 'course-quota';
+
+        const quotaNumbers = document.createElement('div');
+        quotaNumbers.className = 'course-quota-head';
+        const leftLabel = document.createElement('span');
+        leftLabel.className = 'course-seats-left' + (quota.remaining <= 4 ? ' is-low' : '');
+        leftLabel.textContent = quota.remaining > 0
+            ? `Свободно ${quota.remaining} из ${quota.limit}`
+            : `Мест нет (0 из ${quota.limit})`;
+        quotaNumbers.append(leftLabel);
+        quotaWrap.append(quotaNumbers);
+
         const percent = quota.limit
             ? Math.min(100, Math.round((quota.enrolled / quota.limit) * 100))
             : 0;
         const progress = document.createElement('div');
         progress.className = 'progress';
         const bar = document.createElement('div');
-        bar.className = 'bar' + (quota.remaining <= 0 ? ' full' : '');
+        bar.className = 'bar'
+            + (quota.remaining <= 0 ? ' full' : (quota.remaining <= 4 ? ' warn' : ''));
         bar.style.width = `${percent}%`;
         progress.append(bar);
-        quotaBox.append(progress);
-        card.append(quotaBox);
+        quotaWrap.append(progress);
+        aside.append(quotaWrap);
 
-        const footer = document.createElement('div');
-        footer.className = 'card-footer';
-
-        const details = document.createElement('button');
-        details.type = 'button';
-        details.className = 'btn btn-ghost btn-sm';
-        details.textContent = 'Подробнее';
-        details.addEventListener('click', () => openElectiveModal(elective.id));
+        const actions = document.createElement('div');
+        actions.className = 'course-actions';
 
         if (isSelected) {
-            const badge = document.createElement('span');
-            badge.className = 'badge badge-ok';
-            badge.textContent = 'Ваш выбор';
-            footer.append(badge, details);
-        } else if (state.closed) {
-            footer.append(details);
-        } else {
+            const chosenBtn = document.createElement('button');
+            chosenBtn.type = 'button';
+            chosenBtn.className = 'btn btn-selected btn-block';
+            chosenBtn.disabled = true;
+            chosenBtn.textContent = '✓ Вы записаны';
+            actions.append(chosenBtn);
+        } else if (!state.closed) {
             const choose = document.createElement('button');
             choose.type = 'button';
-            choose.className = 'btn btn-sm';
-            choose.textContent = 'Выбрать';
+            choose.className = 'btn btn-block';
+            choose.disabled = state.busy;
+            choose.textContent = selectedId() ? 'Перезаписаться' : 'Выбрать курс';
             choose.addEventListener('click', () => chooseElective(elective.id));
-            footer.append(choose, details);
+            actions.append(choose);
+        } else {
+            const details = document.createElement('button');
+            details.type = 'button';
+            details.className = 'btn btn-ghost btn-block';
+            details.textContent = 'Описание курса';
+            details.addEventListener('click', () => openElectiveModal(elective.id));
+            actions.append(details);
         }
 
-        card.append(footer);
-        return card;
+        aside.append(actions);
+        row.append(media, body, aside);
+        return row;
     }
 
     function renderCatalog() {
-        const grid = byId('catalog');
+        const list = byId('catalog');
         const empty = byId('catalog-empty');
-        grid.textContent = '';
+        list.textContent = '';
 
         if (!state.streamId) {
             empty.hidden = false;
-            empty.textContent = 'Войдите, чтобы увидеть элективы своего потока.';
+            empty.textContent = 'Войдите, чтобы увидеть дисциплины своего потока.';
             return;
         }
 
         const electives = electivesForStream(state.streamId);
         if (!electives.length) {
             empty.hidden = false;
-            empty.textContent = 'Для этого потока элективы ещё не опубликованы.';
+            empty.textContent = 'Для вашего потока дисциплины пока не опубликованы.';
             return;
         }
 
@@ -354,20 +425,25 @@
 
         if (!visible.length) {
             empty.hidden = false;
-            empty.textContent = 'Свободных мест на элективах этого потока пока не осталось.';
+            empty.textContent = 'На всех дисциплинах вашего потока закончились свободные места.';
             return;
         }
 
         empty.hidden = true;
-        visible.forEach((elective) => grid.append(makeCard(elective)));
+        visible.forEach((elective, index) => list.append(makeCourseRow(elective, index)));
     }
 
-    /* ------------------------------------------------------------- попап */
+    /* ------------------------------------------------------------- модальное окно */
 
     function fillQuota(elective, container) {
         const quota = quotaFor(elective, state.streamId);
-        container.textContent =
-            `Свободно: ${quota.remaining} из ${quota.limit} мест · выбрали: ${quota.enrolled}`;
+        container.textContent = '';
+        const text = document.createElement('div');
+        text.className = 'modal-quota-label';
+        text.textContent =
+            `Свободно мест: ${quota.remaining} из ${quota.limit} (записались: ${quota.enrolled})`;
+        container.append(text);
+
         const progress = document.createElement('div');
         progress.className = 'progress';
         const bar = document.createElement('div');
@@ -384,8 +460,15 @@
         if (!state.modalElectiveId) return;
         const isSelected = selectedId() === state.modalElectiveId;
         const button = byId('modal-choose');
-        button.textContent = isSelected ? 'Ваш выбор' : 'Выбрать этот электив';
-        button.disabled = isSelected || state.closed || state.busy;
+        if (isSelected) {
+            button.textContent = '✓ Вы записаны на этот курс';
+            button.className = 'btn btn-selected';
+            button.disabled = true;
+        } else {
+            button.textContent = selectedId() ? 'Перезаписаться на этот курс' : 'Выбрать этот курс';
+            button.className = 'btn';
+            button.disabled = state.closed || state.busy;
+        }
     }
 
     function openElectiveModal(electiveId) {
@@ -393,19 +476,17 @@
         if (!elective) return;
         state.modalElectiveId = electiveId;
 
-        const chipsBox = byId('modal-chips');
-        chipsBox.textContent = '';
-        ['Бакалавриат', 'Электив'].forEach((label) => {
-            const chip = document.createElement('span');
-            chip.className = 'chip';
-            chip.textContent = label;
-            chipsBox.append(chip);
-        });
+        const cover = byId('modal-cover');
+        cover.src = coverUrl(elective);
+        cover.alt = elective.title;
+        cover.onerror = () => {
+            if (cover.src.indexOf(DEFAULT_COVER) === -1) cover.src = DEFAULT_COVER;
+        };
 
         byId('modal-title').textContent = elective.title;
         byId('modal-teacher').textContent = elective.teacher
             ? `Преподаватель: ${elective.teacher}`
-            : 'Преподаватель не указан';
+            : 'Преподаватель уточняется деканатом';
 
         fillQuota(elective, byId('modal-quota'));
         byId('modal-description').textContent =
@@ -442,6 +523,7 @@
         if (selectedId() === electiveId) return;
 
         state.busy = true;
+        renderCatalog();
         try {
             const updating = Boolean(state.current);
             const url = updating ? '/api/submissions/me' : '/api/submissions';
@@ -461,13 +543,15 @@
             });
             const payload = await response.json().catch(() => ({}));
             if (!response.ok) {
-                flash(errorText(payload.detail), 'error');
+                if (response.status === 404 && payload.detail === 'submission_not_found') {
+                    state.current = null;
+                }
+                flash(errorText(payload.detail, payload.message), 'error');
                 if (payload.detail === 'campaign_closed') {
                     setClosed();
-                } else if (payload.detail === 'elective_full'
-                    || payload.detail === 'elective_unavailable') {
+                } else {
                     await refreshCatalog();
-                    renderCatalog();
+                    renderAll();
                 }
                 return;
             }
@@ -482,16 +566,119 @@
             console.error(exc);
             flash(
                 exc instanceof TypeError
-                    ? 'Сеть недоступна. Проверьте, что сервер запущен, и обновите страницу.'
+                    ? 'Сеть недоступна. Проверьте подключение и обновите страницу.'
                     : 'Не удалось сохранить выбор. Обновите страницу и попробуйте снова.',
                 'error'
             );
         } finally {
             state.busy = false;
+            renderCatalog();
         }
     }
 
     /* ------------------------------------------------------------- вход */
+
+    async function completeStudentSession(student, submission) {
+        state.current = submission || null;
+        state.student = studentFromAuth(student, submission);
+        state.streamId = state.student.streamId;
+        state.course = state.student.course;
+        state.sdoTicket = null;
+        const passInput = byId('login-password');
+        if (passInput) passInput.value = '';
+        await refreshCatalog();
+        showApp();
+        renderAll();
+        if (state.closed) loadResult();
+    }
+
+    async function onSdoLogin(event) {
+        event.preventDefault();
+        const error = byId('sdo-login-error');
+        error.textContent = '';
+
+        const username = byId('login-username').value.trim();
+        const password = byId('login-password').value;
+        if (!username || !password) {
+            error.textContent = 'Введите логин и пароль СДО КГУ';
+            return;
+        }
+
+        const button = byId('sdo-login-submit');
+        button.disabled = true;
+        try {
+            const response = await fetch('/api/student/sdo-login', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({username, password}),
+            });
+            const payload = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                error.textContent = errorText(payload.detail, payload.message);
+                return;
+            }
+
+            if (payload.needs_group) {
+                state.sdoTicket = payload.sdo_ticket;
+                byId('login-password').value = '';
+                byId('sdo-verified-name').textContent = payload.full_name;
+                byId('sdo-login-form').hidden = true;
+                byId('sdo-group-form').hidden = false;
+                byId('sdo-group-error').textContent = '';
+                byId('sdo-group-input').focus();
+                return;
+            }
+
+            await completeStudentSession(payload.student, payload.submission || null);
+        } catch (exc) {
+            console.error(exc);
+            error.textContent = exc instanceof TypeError
+                ? 'Сеть недоступна. Проверьте подключение к серверу.'
+                : 'Не удалось войти через СДО. Попробуйте снова.';
+        } finally {
+            button.disabled = false;
+        }
+    }
+
+    async function onSdoGroupComplete(event) {
+        event.preventDefault();
+        const error = byId('sdo-group-error');
+        error.textContent = '';
+
+        if (!state.sdoTicket) {
+            resetSdoForms();
+            return;
+        }
+        const rawGroup = byId('sdo-group-input').value.trim();
+        if (!parseGroup(rawGroup)) {
+            error.textContent = 'Введите существующую группу потока, например 24-ИСбо-1';
+            return;
+        }
+
+        const button = byId('sdo-group-submit');
+        button.disabled = true;
+        try {
+            const response = await fetch('/api/student/sdo-complete', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({sdo_ticket: state.sdoTicket, group_code: rawGroup}),
+            });
+            const payload = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                error.textContent = errorText(payload.detail, payload.message);
+                if (payload.detail === 'sdo_ticket_expired') {
+                    resetSdoForms();
+                }
+                return;
+            }
+            await completeStudentSession(payload.student, payload.submission || null);
+        } catch (exc) {
+            console.error(exc);
+            error.textContent = 'Не удалось завершить вход. Попробуйте ещё раз.';
+        } finally {
+            button.disabled = false;
+        }
+    }
 
     async function onLogin(event) {
         event.preventDefault();
@@ -507,7 +694,7 @@
             return;
         }
         if (!parsed) {
-            error.textContent = 'Введите группу в формате 23-ИСбо-1';
+            error.textContent = 'Введите существующую группу потока, например 24-ИСбо-1';
             return;
         }
 
@@ -521,7 +708,7 @@
             });
             const payload = await response.json().catch(() => ({}));
             if (!response.ok) {
-                error.textContent = errorText(payload.detail);
+                error.textContent = errorText(payload.detail, payload.message);
                 return;
             }
 
@@ -539,15 +726,15 @@
             state.streamId = state.student.streamId;
             state.course = state.student.course;
 
-            showApp();
             await refreshCatalog();
+            showApp();
             renderAll();
             if (state.closed) loadResult();
         } catch (exc) {
             console.error(exc);
             error.textContent = exc instanceof TypeError
-                ? 'Сеть недоступна. Проверьте, что сервер запущен, и обновите страницу.'
-                : 'Не удалось открыть кабинет. Обновите страницу и попробуйте снова.';
+                ? 'Сеть недоступна. Проверьте подключение к серверу.'
+                : 'Не удалось войти. Обновите страницу и попробуйте снова.';
         } finally {
             button.disabled = false;
         }
@@ -584,23 +771,25 @@
             card.textContent = '';
             card.hidden = false;
 
-            const title = document.createElement('h3');
-            title.textContent = 'Результат распределения';
+            const isAssigned = result.status === 'assigned' && result.elective;
+            card.className = `result-banner ${isAssigned ? 'is-assigned' : 'is-waitlist'}`;
+
+            const title = document.createElement('strong');
+            title.textContent = isAssigned
+                ? `Итог распределения: вы зачислены на курс «${result.elective.title}»`
+                : 'Итог распределения: лист ожидания';
             card.append(title);
 
-            const text = document.createElement('p');
-            if (result.status === 'assigned' && result.elective) {
-                text.append(`Вы распределены на электив «${result.elective.title}».`);
-                if (result.elective.teacher) {
-                    text.append(` Преподаватель: ${result.elective.teacher}.`);
-                }
+            const sub = document.createElement('span');
+            if (isAssigned) {
+                sub.textContent = result.elective.teacher
+                    ? `Преподаватель: ${result.elective.teacher}`
+                    : 'Списки переданы на кафедру.';
             } else {
-                text.append(
-                    'Вы в листе ожидания: места на выбранном элективе закончились. ' +
-                    'Обратитесь в деканат для ручного распределения.'
-                );
+                sub.textContent =
+                    'Места на выбранной дисциплине закончились. Обратитесь в деканат для распределения.';
             }
-            card.append(text);
+            card.append(sub);
         } catch (exc) {
             card.hidden = true;
         }
@@ -610,8 +799,8 @@
 
     function setClosed() {
         state.closed = true;
+        showApp();
         renderBanner();
-        renderProfile();
         renderCatalog();
         renderModalChoose();
         loadResult();
@@ -619,7 +808,6 @@
 
     function renderAll() {
         renderBanner();
-        renderProfile();
         renderCatalog();
         renderModalChoose();
         renderLoginNote();
@@ -627,19 +815,19 @@
 
     async function loadExisting() {
         try {
-            const response = await fetch('/api/submissions/me');
+            const response = await fetch('/api/student/me');
             const payload = await response.json().catch(() => null);
-            if (response.status === 404 || !payload || !payload.submission) {
+            if (response.status === 404 || !payload || !payload.student) {
                 showLogin();
                 return;
             }
             if (payload.campaign_closed) state.closed = true;
-            state.current = payload.submission;
-            state.student = studentFromSubmission(payload.submission);
+            state.current = payload.submission || null;
+            state.student = studentFromAuth(payload.student, payload.submission || null);
             state.streamId = state.student.streamId;
             state.course = state.student.course;
-            showApp();
             await refreshCatalog();
+            showApp();
             renderAll();
             if (state.closed) loadResult();
         } catch (exc) {
@@ -648,7 +836,24 @@
     }
 
     function attach() {
-        byId('login-form').addEventListener('submit', onLogin);
+        const sdoForm = byId('sdo-login-form');
+        if (sdoForm) sdoForm.addEventListener('submit', onSdoLogin);
+        const sdoGroupForm = byId('sdo-group-form');
+        if (sdoGroupForm) sdoGroupForm.addEventListener('submit', onSdoGroupComplete);
+        const resetBtn = byId('sdo-reset-login');
+        if (resetBtn) resetBtn.addEventListener('click', resetSdoForms);
+        const togglePwd = byId('toggle-password');
+        if (togglePwd) {
+            togglePwd.addEventListener('click', () => {
+                const input = byId('login-password');
+                const show = input.type === 'password';
+                input.type = show ? 'text' : 'password';
+                togglePwd.textContent = show ? '🙈' : '👁';
+                togglePwd.setAttribute('aria-label', show ? 'Скрыть пароль' : 'Показать пароль');
+            });
+        }
+        const manualForm = byId('login-form');
+        if (manualForm) manualForm.addEventListener('submit', onLogin);
         byId('logout').addEventListener('click', onLogout);
         byId('modal-close').addEventListener('click', () => modal.close());
         byId('modal-x').addEventListener('click', () => modal.close());

@@ -41,6 +41,20 @@ class StudentLoginIn(BaseModel):
     group_code: str
 
 
+class SdoLoginIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    username: str
+    password: str
+
+
+class SdoCompleteIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    sdo_ticket: str
+    group_code: str
+
+
 class LoginIn(BaseModel):
     password: str
 
@@ -90,6 +104,7 @@ class ElectiveIn(BaseModel):
     description: str | None = None
     teacher: str | None = None
     teacher_bio: str | None = None
+    image_url: str | None = None
     capacity: int | None = None
     min_capacity: int | None = None
     is_active: bool | None = None

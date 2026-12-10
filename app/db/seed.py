@@ -67,8 +67,8 @@ async def _seed_electives(db: aiosqlite.Connection, data: dict, stream_ids: dict
                 """
                 INSERT INTO electives (
                     title, short_description, description, teacher, teacher_bio,
-                    capacity, min_capacity, is_active, notes, sort_order
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    image_url, capacity, min_capacity, is_active, notes, sort_order
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     elective["title"],
@@ -76,6 +76,7 @@ async def _seed_electives(db: aiosqlite.Connection, data: dict, stream_ids: dict
                     elective["description"],
                     elective["teacher"],
                     elective["teacher_bio"],
+                    elective.get("image_url", ""),
                     elective["capacity"],
                     elective["min_capacity"],
                     int(elective.get("is_active", True)),

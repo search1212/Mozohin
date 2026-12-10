@@ -1,4 +1,4 @@
-"""Статистика кампании: распределение, лист ожидания, выгрузка CSV."""
+"""Статистика кампании: распределение, живые выборы, лист ожидания, выгрузка CSV."""
 
 from __future__ import annotations
 
@@ -9,13 +9,15 @@ import logging
 import aiosqlite
 
 from app.db import repo
+from app.services.campaigns import STATUS_LABELS
 from app.services.errors import ServiceError
 
 log = logging.getLogger(__name__)
 
 CSV_HEADER = [
     "ФИО",
-    "Поток",
+    "Группа / Поток",
+    "Логин СДО",
     "Выбранный электив",
     "Итоговый электив",
     "Статус",
@@ -42,42 +44,81 @@ async def build_stats(db: aiosqlite.Connection, campaign_id: int) -> dict:
     submissions = await repo.list_submissions(db, campaign_id)
     priorities = await repo.campaign_priorities(db, campaign_id)
     assignments = await repo.list_assignments(db, campaign_id)
-    electives = await repo.list_electives(db)
+    electives = await repo.list_electives(
+        db, campaign_id=campaign_id, campaign_status=str(campaign["status"])
+    )
+
+    is_preliminary = campaign["status"] != "closed" and not assignments
 
     prio_by_sub: dict[int, dict[int, str]] = {}
+    choice_id_by_sub: dict[int, int] = {}
     for row in priorities:
-        prio_by_sub.setdefault(int(row["submission_id"]), {})[int(row["priority"])] = row["title"]
+        sub_id = int(row["submission_id"])
+        prio = int(row["priority"])
+        prio_by_sub.setdefault(sub_id, {})[prio] = row["title"]
+        if prio == 1:
+            choice_id_by_sub[sub_id] = int(row["elective_id"])
 
     assign_by_sub = {int(row["submission_id"]): row for row in assignments}
+    sub_by_id = {int(row["id"]): row for row in submissions}
 
     elective_rows: list[dict] = []
     for elective in electives:
-        assigned = [row for row in assignments if row["elective_id"] == elective["id"]]
-        if not assigned and (not elective["streams"] or not elective["is_active"]):
-            continue
+        elective_id = int(elective["id"])
         by_priority = {1: 0, 2: 0, 3: 0}
         students: list[dict] = []
-        for row in assigned:
-            if row["status"] != "assigned":
+
+        if is_preliminary:
+            chosen = [
+                sub for sub in submissions if choice_id_by_sub.get(int(sub["id"])) == elective_id
+            ]
+            if not chosen and (not elective["streams"] or not elective["is_active"]):
                 continue
-            if row["priority"] in by_priority:
-                by_priority[int(row["priority"])] += 1
-            students.append(
-                {
-                    "submission_id": int(row["submission_id"]),
-                    "full_name": row["full_name"],
-                    "stream_id": int(row["stream_id"]),
-                    "stream_code": row["stream_code"],
-                    "priority": row["priority"],
-                    "is_manual": bool(row["is_manual"]),
-                }
-            )
+            for sub in chosen:
+                by_priority[1] += 1
+                students.append(
+                    {
+                        "submission_id": int(sub["id"]),
+                        "full_name": sub["full_name"],
+                        "moodle_username": sub.get("moodle_username") or "",
+                        "group_code": sub.get("group_code") or sub["stream_code"],
+                        "stream_id": int(sub["stream_id"]),
+                        "stream_code": sub["stream_code"],
+                        "priority": 1,
+                        "is_manual": False,
+                    }
+                )
+        else:
+            assigned = [row for row in assignments if row["elective_id"] == elective_id]
+            if not assigned and (not elective["streams"] or not elective["is_active"]):
+                continue
+            for row in assigned:
+                if row["status"] != "assigned":
+                    continue
+                if row["priority"] in by_priority:
+                    by_priority[int(row["priority"])] += 1
+                sub_info = sub_by_id.get(int(row["submission_id"]), {})
+                students.append(
+                    {
+                        "submission_id": int(row["submission_id"]),
+                        "full_name": row["full_name"],
+                        "moodle_username": row.get("moodle_username")
+                        or sub_info.get("moodle_username")
+                        or "",
+                        "group_code": sub_info.get("group_code") or row["stream_code"],
+                        "stream_id": int(row["stream_id"]),
+                        "stream_code": row["stream_code"],
+                        "priority": row["priority"],
+                        "is_manual": bool(row["is_manual"]),
+                    }
+                )
+
         students.sort(key=lambda item: item["full_name"])
         enrolled = len(students)
         cancelled = int(elective["min_capacity"]) > 0 and enrolled < int(elective["min_capacity"])
         elective_rows.append(
             {
-                "id": int(elective["id"]),
+                "id": elective_id,
                 "title": elective["title"],
                 "teacher": elective["teacher"],
                 "capacity": int(elective["capacity"]),
@@ -94,54 +135,77 @@ async def build_stats(db: aiosqlite.Connection, campaign_id: int) -> dict:
 
     waitlist: list[dict] = []
     by_priority_total = {1: 0, 2: 0, 3: 0}
+    assigned_total = 0
+
     for submission in submissions:
         submission_id = int(submission["id"])
-        assignment = assign_by_sub.get(submission_id)
-        if (
-            assignment
-            and assignment["status"] == "assigned"
-            and assignment["priority"]
-            in {
-                1,
-                2,
-                3,
-            }
-        ):
-            by_priority_total[int(assignment["priority"])] += 1
-        if not assignment or assignment["status"] != "assigned":
-            waitlist.append(
-                {
-                    "submission_id": submission_id,
-                    "full_name": submission["full_name"],
-                    "stream_id": int(submission["stream_id"]),
-                    "stream_code": submission["stream_code"],
-                    "priorities": [
-                        {
-                            "priority": priority,
-                            "title": title,
-                        }
-                        for priority, title in sorted(prio_by_sub.get(submission_id, {}).items())
-                    ],
-                }
-            )
+        if is_preliminary:
+            if submission_id in choice_id_by_sub:
+                by_priority_total[1] += 1
+                assigned_total += 1
+            else:
+                waitlist.append(
+                    {
+                        "submission_id": submission_id,
+                        "full_name": submission["full_name"],
+                        "moodle_username": submission.get("moodle_username") or "",
+                        "group_code": submission.get("group_code") or submission["stream_code"],
+                        "stream_id": int(submission["stream_id"]),
+                        "stream_code": submission["stream_code"],
+                        "priorities": [],
+                    }
+                )
+        else:
+            assignment = assign_by_sub.get(submission_id)
+            if assignment and assignment["status"] == "assigned":
+                assigned_total += 1
+                if assignment["priority"] in {1, 2, 3}:
+                    by_priority_total[int(assignment["priority"])] += 1
+            else:
+                waitlist.append(
+                    {
+                        "submission_id": submission_id,
+                        "full_name": submission["full_name"],
+                        "moodle_username": submission.get("moodle_username") or "",
+                        "group_code": submission.get("group_code") or submission["stream_code"],
+                        "stream_id": int(submission["stream_id"]),
+                        "stream_code": submission["stream_code"],
+                        "priorities": [
+                            {"priority": priority, "title": title}
+                            for priority, title in sorted(
+                                prio_by_sub.get(submission_id, {}).items()
+                            )
+                        ],
+                    }
+                )
 
     by_stream: dict[str, dict] = {}
     for submission in submissions:
         code = submission["stream_code"]
+        sub_id = int(submission["id"])
         entry = by_stream.setdefault(code, {"code": code, "submissions": 0, "assigned": 0})
         entry["submissions"] += 1
-        assignment = assign_by_sub.get(int(submission["id"]))
-        if assignment and assignment["status"] == "assigned":
-            entry["assigned"] += 1
+        if is_preliminary:
+            if sub_id in choice_id_by_sub:
+                entry["assigned"] += 1
+        else:
+            assignment = assign_by_sub.get(sub_id)
+            if assignment and assignment["status"] == "assigned":
+                entry["assigned"] += 1
 
     run = await repo.latest_distribution_run(db, campaign_id)
     return {
-        "campaign": {**campaign, "submissions": len(submissions)},
+        "campaign": {
+            **campaign,
+            "status_label": STATUS_LABELS.get(campaign["status"], campaign["status"]),
+            "submissions": len(submissions),
+        },
+        "is_preliminary": is_preliminary,
         "electives": sorted(elective_rows, key=lambda row: (-row["enrolled"], row["title"])),
         "waitlist": sorted(waitlist, key=lambda row: row["full_name"]),
         "totals": {
             "submissions": len(submissions),
-            "assigned": len(assignments) - len(waitlist),
+            "assigned": assigned_total,
             "waitlist": len(waitlist),
             "by_priority": by_priority_total,
             "manual": sum(1 for row in assignments if row["is_manual"]),
@@ -157,6 +221,7 @@ async def build_csv(db: aiosqlite.Connection, campaign_id: int) -> str:
     submissions = await repo.list_submissions(db, campaign_id)
     priorities = await repo.campaign_priorities(db, campaign_id)
     assignments = await repo.list_assignments(db, campaign_id)
+    is_preliminary = bool(stats.get("is_preliminary"))
 
     prio_by_sub: dict[int, dict[int, str]] = {}
     for row in priorities:
@@ -169,18 +234,26 @@ async def build_csv(db: aiosqlite.Connection, campaign_id: int) -> str:
     for submission in submissions:
         submission_id = int(submission["id"])
         titles = prio_by_sub.get(submission_id, {})
-        assignment = assign_by_sub.get(submission_id)
-        status = "лист ожидания"
-        final = ""
-        manual = ""
-        if assignment and assignment["status"] == "assigned":
-            status = "распределён"
-            final = assignment["elective_title"] or ""
-            manual = "да" if assignment["is_manual"] else "нет"
+        group_display = submission.get("group_code") or submission["stream_code"]
+        if is_preliminary:
+            chosen = titles.get(1, "")
+            status = "выбран (идёт приём)" if chosen else "не выбран"
+            final = chosen
+            manual = "нет"
+        else:
+            assignment = assign_by_sub.get(submission_id)
+            status = "лист ожидания"
+            final = ""
+            manual = ""
+            if assignment and assignment["status"] == "assigned":
+                status = "распределён"
+                final = assignment["elective_title"] or ""
+                manual = "да" if assignment["is_manual"] else "нет"
         writer.writerow(
             [
                 submission["full_name"],
-                submission["stream_code"],
+                group_display,
+                submission.get("moodle_username") or "",
                 titles.get(1, ""),
                 final,
                 status,
@@ -190,6 +263,8 @@ async def build_csv(db: aiosqlite.Connection, campaign_id: int) -> str:
     writer.writerow([])
     writer.writerow(["ИТОГО", stats["campaign"]["title"]])
     writer.writerow(["заявок", stats["totals"]["submissions"]])
-    writer.writerow(["распределено", stats["totals"]["assigned"]])
+    writer.writerow(
+        ["выбрано" if is_preliminary else "распределено", stats["totals"]["assigned"]]
+    )
     writer.writerow(["лист ожидания", stats["totals"]["waitlist"]])
     return buffer.getvalue()

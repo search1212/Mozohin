@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS electives (
     description       TEXT    NOT NULL DEFAULT '',
     teacher           TEXT    NOT NULL DEFAULT '',
     teacher_bio       TEXT    NOT NULL DEFAULT '',
-    capacity          INTEGER NOT NULL DEFAULT 30,
+    image_url         TEXT    NOT NULL DEFAULT '',
+    capacity          INTEGER NOT NULL DEFAULT 20,
     min_capacity      INTEGER NOT NULL DEFAULT 0,
     is_active         INTEGER NOT NULL DEFAULT 1,
     notes             TEXT    NOT NULL DEFAULT '',
@@ -66,6 +67,8 @@ CREATE TABLE IF NOT EXISTS submissions (
     full_name       TEXT    NOT NULL,
     normalized_name TEXT    NOT NULL,
     group_code      TEXT    NOT NULL DEFAULT '',
+    moodle_user_id  INTEGER,
+    moodle_username TEXT    NOT NULL DEFAULT '',
     created_at      INTEGER NOT NULL DEFAULT (strftime('%s','now')),
     updated_at      INTEGER NOT NULL DEFAULT (strftime('%s','now')),
     UNIQUE (campaign_id, stream_id, normalized_name)
@@ -120,6 +123,24 @@ CREATE INDEX IF NOT EXISTS idx_assignments_campaign
     ON assignments (campaign_id, elective_id);
 """
 
+DEFAULT_COVERS: tuple[tuple[str, str], ...] = (
+    ("предпринимательство", "/static/img/electives/entrepreneurship.svg"),
+    ("python", "/static/img/electives/python-ai.svg"),
+    ("социальные медиа", "/static/img/electives/social-media.svg"),
+    ("цифровой рисунок", "/static/img/electives/digital-art.svg"),
+    ("360", "/static/img/electives/vr-360.svg"),
+    ("вайбкодинг", "/static/img/electives/vibecoding.svg"),
+    ("объектно-ориентированное", "/static/img/electives/oop.svg"),
+)
+
+
+def default_cover_for(title: str) -> str:
+    lowered = (title or "").lower()
+    for keyword, url in DEFAULT_COVERS:
+        if keyword in lowered:
+            return url
+    return ""
+
 
 async def connect(path: Path | str) -> aiosqlite.Connection:
     """Открывает соединение с нужными прагмами."""
@@ -130,15 +151,49 @@ async def connect(path: Path | str) -> aiosqlite.Connection:
 
 
 async def _migrate(db: aiosqlite.Connection) -> None:
-    """Догоняет схему существующей базы: добавляет недостающие колонки."""
+    """Догоняет схему существующей базы: добавляет недостающие колонки и обложки."""
     async with db.execute("PRAGMA table_info(submissions)") as cur:
-        columns = {row["name"] for row in await cur.fetchall()}
-    if "group_code" not in columns:
+        sub_columns = {row["name"] for row in await cur.fetchall()}
+    if "group_code" not in sub_columns:
         await db.execute(
             "ALTER TABLE submissions ADD COLUMN group_code TEXT NOT NULL DEFAULT ''"
         )
         await db.commit()
         log.info("схема обновлена: submissions.group_code")
+    if "moodle_user_id" not in sub_columns:
+        await db.execute("ALTER TABLE submissions ADD COLUMN moodle_user_id INTEGER")
+        await db.commit()
+        log.info("схема обновлена: submissions.moodle_user_id")
+    if "moodle_username" not in sub_columns:
+        await db.execute(
+            "ALTER TABLE submissions ADD COLUMN moodle_username TEXT NOT NULL DEFAULT ''"
+        )
+        await db.commit()
+        log.info("схема обновлена: submissions.moodle_username")
+
+    async with db.execute("PRAGMA table_info(electives)") as cur:
+        elective_columns = {row["name"] for row in await cur.fetchall()}
+    if "image_url" not in elective_columns:
+        await db.execute(
+            "ALTER TABLE electives ADD COLUMN image_url TEXT NOT NULL DEFAULT ''"
+        )
+        await db.commit()
+        log.info("схема обновлена: electives.image_url")
+
+    async with db.execute("SELECT id, title, image_url FROM electives") as cur:
+        rows = await cur.fetchall()
+    updated = False
+    for row in rows:
+        if not row["image_url"]:
+            cover = default_cover_for(row["title"])
+            if cover:
+                await db.execute(
+                    "UPDATE electives SET image_url = ? WHERE id = ?",
+                    (cover, int(row["id"])),
+                )
+                updated = True
+    if updated:
+        await db.commit()
 
 
 async def init_db(path: Path | str) -> None:

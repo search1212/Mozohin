@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 240" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="360" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0B2545"/>
+      <stop offset="1" stop-color="#134E8E"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="60" y1="180" x2="300" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#38BDF8"/>
+      <stop offset="1" stop-color="#FBBF24"/>
+    </linearGradient>
+  </defs>
+  <rect width="360" height="240" rx="16" fill="url(#bg)"/>
+  <g opacity="0.12" stroke="#93C5FD" stroke-width="1">
+    <path d="M0 48H360M0 96H360M0 144H360M0 192H360"/>
+    <path d="M60 0V240M120 0V240M180 0V240M240 0V240M300 0V240"/>
+  </g>
+  <rect x="44" y="148" width="34" height="48" rx="6" fill="#1E3A8A" stroke="#60A5FA" stroke-opacity="0.45"/>
+  <rect x="96" y="122" width="34" height="74" rx="6" fill="#1D4ED8" stroke="#60A5FA" stroke-opacity="0.55"/>
+  <rect x="148" y="96" width="34" height="100" rx="6" fill="#2563EB" stroke="#93C5FD" stroke-opacity="0.65"/>
+  <rect x="200" y="68" width="34" height="128" rx="6" fill="#0284C7" stroke="#7DD3FC" stroke-opacity="0.8"/>
+  <path d="M58 140L113 114L165 92L218 58L286 44" stroke="url(#accent)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M272 34L292 42L280 60" stroke="#FBBF24" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="218" cy="58" r="6" fill="#FBBF24"/>
+  <circle cx="165" cy="92" r="5" fill="#38BDF8"/>
+  <rect x="248" y="106" width="72" height="90" rx="12" fill="#0F172A" fill-opacity="0.55" stroke="#38BDF8" stroke-opacity="0.45"/>
+  <text x="262" y="132" fill="#93C5FD" font-family="system-ui, sans-serif" font-size="11" font-weight="700">MVP · PITCH</text>
+  <path d="M262 152H306M262 166H294M262 180H302" stroke="#E0F2FE" stroke-opacity="0.7" stroke-width="3" stroke-linecap="round"/>
+</svg>

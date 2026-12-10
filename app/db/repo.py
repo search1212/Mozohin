@@ -16,9 +16,9 @@ log = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def _transaction(db: aiosqlite.Connection) -> AsyncIterator[None]:
-    """Явная транзакция: закрывает неявную, откатывает при ошибке."""
+    """Явная транзакция записи (BEGIN IMMEDIATE): защищает квоты от гонок."""
     await db.commit()
-    await db.execute("BEGIN")
+    await db.execute("BEGIN IMMEDIATE")
     try:
         yield
     except BaseException:
@@ -110,7 +110,33 @@ async def stream_submissions_count(db: aiosqlite.Connection, stream_id: int) -> 
 # --------------------------------------------------------------------------- элективы
 
 
-async def list_electives(db: aiosqlite.Connection, *, active_only: bool = False) -> list[dict]:
+async def _resolve_campaign_target(
+    db: aiosqlite.Connection,
+    campaign_id: int | None = None,
+    campaign_status: str | None = None,
+) -> tuple[int | None, str | None]:
+    if campaign_id is not None and campaign_status is not None:
+        return campaign_id, campaign_status
+    if campaign_id is not None:
+        async with db.execute(
+            "SELECT id, status FROM campaigns WHERE id = ?", (campaign_id,)
+        ) as cur:
+            row = await cur.fetchone()
+        return (int(row["id"]), str(row["status"])) if row else (None, None)
+    async with db.execute(
+        "SELECT id, status FROM campaigns ORDER BY (status = 'open') DESC, id DESC LIMIT 1"
+    ) as cur:
+        row = await cur.fetchone()
+    return (int(row["id"]), str(row["status"])) if row else (None, None)
+
+
+async def list_electives(
+    db: aiosqlite.Connection,
+    *,
+    active_only: bool = False,
+    campaign_id: int | None = None,
+    campaign_status: str | None = None,
+) -> list[dict]:
     sql = "SELECT * FROM electives"
     if active_only:
         sql += " WHERE is_active = 1"
@@ -127,15 +153,26 @@ async def list_electives(db: aiosqlite.Connection, *, active_only: bool = False)
     ) as cur:
         links = _rows(await cur.fetchall())
 
-    async with db.execute(
-        """
-        SELECT elective_id, COUNT(*) AS enrolled
-        FROM assignments
-        WHERE status = 'assigned'
-        GROUP BY elective_id
-        """
-    ) as cur:
-        enrolled = {row["elective_id"]: row["enrolled"] for row in await cur.fetchall()}
+    target_id, target_status = await _resolve_campaign_target(db, campaign_id, campaign_status)
+    enrolled: dict[int, int] = {}
+    if target_id is not None:
+        if target_status == "closed":
+            async with db.execute(
+                """
+                SELECT elective_id, COUNT(*) AS enrolled
+                FROM assignments
+                WHERE campaign_id = ? AND status = 'assigned'
+                GROUP BY elective_id
+                """,
+                (target_id,),
+            ) as cur:
+                enrolled = {
+                    int(row["elective_id"]): int(row["enrolled"])
+                    for row in await cur.fetchall()
+                    if row["elective_id"] is not None
+                }
+        else:
+            enrolled = await choice_counts(db, target_id)
 
     by_elective: dict[int, list[dict]] = {}
     for link in links:
@@ -172,6 +209,7 @@ ELECTIVE_FIELDS = (
     "description",
     "teacher",
     "teacher_bio",
+    "image_url",
     "capacity",
     "min_capacity",
     "is_active",
@@ -217,6 +255,14 @@ async def elective_assignments_count(db: aiosqlite.Connection, elective_id: int)
     return int(row["c"]) if row else 0
 
 
+async def elective_choices_count(db: aiosqlite.Connection, elective_id: int) -> int:
+    async with db.execute(
+        "SELECT COUNT(*) AS c FROM priorities WHERE elective_id = ?", (elective_id,)
+    ) as cur:
+        row = await cur.fetchone()
+    return int(row["c"]) if row else 0
+
+
 async def set_elective_streams(
     db: aiosqlite.Connection, elective_id: int, links: list[dict]
 ) -> None:
@@ -230,9 +276,14 @@ async def set_elective_streams(
 
 
 async def electives_for_stream(
-    db: aiosqlite.Connection, stream_id: int, *, active_only: bool = True
+    db: aiosqlite.Connection,
+    stream_id: int,
+    *,
+    active_only: bool = True,
+    campaign_id: int | None = None,
+    campaign_status: str | None = None,
 ) -> list[dict]:
-    """Элективы, доступные потоку, с эффективной вместимостью и занятостью."""
+    """Элективы, доступные потоку, с эффективной вместимостью и занятостью в рамках кампании."""
     sql = """
         SELECT e.*, es.capacity AS stream_capacity
         FROM elective_streams es
@@ -245,30 +296,28 @@ async def electives_for_stream(
     async with db.execute(sql, (stream_id,)) as cur:
         electives = _rows(await cur.fetchall())
 
+    target_id, target_status = await _resolve_campaign_target(db, campaign_id, campaign_status)
+
     for elective in electives:
         scope = elective["stream_capacity"] is not None
         limit = elective["stream_capacity"] if scope else elective["capacity"]
-        if scope:
-            async with db.execute(
-                """
-                SELECT COUNT(*) AS c
-                FROM assignments a
-                JOIN submissions s ON s.id = a.submission_id
-                WHERE a.elective_id = ? AND a.status = 'assigned' AND s.stream_id = ?
-                """,
-                (elective["id"], stream_id),
-            ) as cur:
-                row = await cur.fetchone()
-        else:
-            async with db.execute(
-                """
-                SELECT COUNT(*) AS c FROM assignments
-                WHERE elective_id = ? AND status = 'assigned'
-                """,
-                (elective["id"],),
-            ) as cur:
-                row = await cur.fetchone()
-        elective["enrolled"] = int(row["c"]) if row else 0
+        count = 0
+        if target_id is not None:
+            if target_status == "closed":
+                count = await enrolled_for(
+                    db,
+                    target_id,
+                    int(elective["id"]),
+                    stream_id=stream_id if scope else None,
+                )
+            else:
+                count = await choice_count(
+                    db,
+                    target_id,
+                    int(elective["id"]),
+                    stream_id=stream_id if scope else None,
+                )
+        elective["enrolled"] = count
         elective["limit"] = int(limit)
         elective["stream_scoped"] = scope
     return electives
@@ -282,7 +331,7 @@ async def capacity_info(
         """
         SELECT e.capacity AS elective_capacity, es.capacity AS stream_capacity
         FROM electives e
-        LEFT JOIN elective_streams es ON es.elective_id = e.id AND es.stream_id = ?
+        JOIN elective_streams es ON es.elective_id = e.id AND es.stream_id = ?
         WHERE e.id = ?
         """,
         (stream_id, elective_id),
@@ -366,6 +415,18 @@ async def update_campaign_status(
     await db.commit()
 
 
+async def close_campaign_atomic(
+    db: aiosqlite.Connection, campaign_id: int, closed_at: int
+) -> bool:
+    """Атомарно переводит открытую кампанию в закрытую (защита от повторного закрытия)."""
+    cur = await db.execute(
+        "UPDATE campaigns SET status = 'closed', closed_at = ? WHERE id = ? AND status = 'open'",
+        (closed_at, campaign_id),
+    )
+    await db.commit()
+    return (cur.rowcount or 0) > 0
+
+
 async def update_campaign(
     db: aiosqlite.Connection, campaign_id: int, *, title: str, opens_at: int, closes_at: int
 ) -> None:
@@ -398,8 +459,20 @@ async def find_submission(
     campaign_id: int,
     stream_id: int,
     normalized_name: str,
+    moodle_user_id: int | None = None,
 ) -> dict | None:
-    """Ищет заявку студента по кампании, потоку и нормализованному ФИО."""
+    """Ищет заявку студента по Moodle ID или по (кампания, поток, нормализованное ФИО)."""
+    if moodle_user_id is not None:
+        async with db.execute(
+            """
+            SELECT id FROM submissions
+            WHERE campaign_id = ? AND moodle_user_id = ?
+            """,
+            (campaign_id, moodle_user_id),
+        ) as cur:
+            row = await cur.fetchone()
+        if row:
+            return dict(row)
     async with db.execute(
         """
         SELECT id FROM submissions
@@ -419,34 +492,63 @@ async def upsert_submission(
     full_name: str,
     normalized_name: str,
     group_code: str = "",
+    moodle_user_id: int | None = None,
+    moodle_username: str = "",
 ) -> tuple[int, bool]:
     """Создаёт или обновляет заявку. Возвращает (id, создана_ли)."""
-    async with db.execute(
-        """
-        SELECT id FROM submissions
-        WHERE campaign_id = ? AND stream_id = ? AND normalized_name = ?
-        """,
-        (campaign_id, stream_id, normalized_name),
-    ) as cur:
-        row = await cur.fetchone()
+    row = await find_submission(
+        db,
+        campaign_id=campaign_id,
+        stream_id=stream_id,
+        normalized_name=normalized_name,
+        moodle_user_id=moodle_user_id,
+    )
     if row:
         submission_id = int(row["id"])
         await db.execute(
             """
-            UPDATE submissions SET full_name = ?, group_code = ?, updated_at = ?
+            UPDATE submissions
+            SET stream_id = ?,
+                full_name = ?,
+                normalized_name = ?,
+                group_code = ?,
+                moodle_user_id = COALESCE(?, moodle_user_id),
+                moodle_username = CASE WHEN ? <> '' THEN ? ELSE moodle_username END,
+                updated_at = ?
             WHERE id = ?
             """,
-            (full_name, group_code, now(), submission_id),
+            (
+                stream_id,
+                full_name,
+                normalized_name,
+                group_code,
+                moodle_user_id,
+                moodle_username,
+                moodle_username,
+                now(),
+                submission_id,
+            ),
         )
         await db.commit()
         return submission_id, False
 
     cur = await db.execute(
         """
-        INSERT INTO submissions (campaign_id, stream_id, full_name, normalized_name, group_code)
-        VALUES (?, ?, ?, ?, ?)
+        INSERT INTO submissions (
+            campaign_id, stream_id, full_name, normalized_name, group_code,
+            moodle_user_id, moodle_username
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
-        (campaign_id, stream_id, full_name, normalized_name, group_code),
+        (
+            campaign_id,
+            stream_id,
+            full_name,
+            normalized_name,
+            group_code,
+            moodle_user_id,
+            moodle_username,
+        ),
     )
     await db.commit()
     return int(cur.lastrowid or 0), True
@@ -640,7 +742,8 @@ async def clear_assignments(
 async def list_assignments(db: aiosqlite.Connection, campaign_id: int) -> list[dict]:
     async with db.execute(
         """
-        SELECT a.*, s.full_name, s.stream_id, st.code AS stream_code, e.title AS elective_title
+        SELECT a.*, s.full_name, s.group_code, s.moodle_username, s.stream_id,
+               st.code AS stream_code, e.title AS elective_title
         FROM assignments a
         JOIN submissions s ON s.id = a.submission_id
         JOIN streams st ON st.id = s.stream_id

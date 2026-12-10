@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 240" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="360" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1F2937"/>
+      <stop offset="1" stop-color="#3B0764"/>
+    </linearGradient>
+    <linearGradient id="orb" x1="90" y1="60" x2="210" y2="180" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FDE047"/>
+      <stop offset="0.5" stop-color="#FB7185"/>
+      <stop offset="1" stop-color="#8B5CF6"/>
+    </linearGradient>
+  </defs>
+  <rect width="360" height="240" rx="16" fill="url(#bg)"/>
+  <rect x="42" y="34" width="276" height="172" rx="14" fill="#111827" fill-opacity="0.7" stroke="#A78BFA" stroke-opacity="0.4" stroke-width="1.5"/>
+  <circle cx="146" cy="122" r="52" fill="url(#orb)"/>
+  <path d="M76 162C108 118 158 176 218 112C246 82 272 94 292 78" stroke="#38BDF8" stroke-width="3.5" stroke-linecap="round"/>
+  <g transform="translate(226 52) rotate(32)">
+    <rect x="0" y="0" width="16" height="96" rx="5" fill="#E2E8F0"/>
+    <rect x="0" y="18" width="16" height="12" fill="#38BDF8"/>
+    <polygon points="0,96 16,96 8,116" fill="#FBBF24"/>
+    <polygon points="5,109 11,109 8,116" fill="#0F172A"/>
+  </g>
+  <circle cx="74" cy="64" r="7" fill="#F43F5E"/>
+  <circle cx="94" cy="64" r="7" fill="#FBBF24"/>
+  <circle cx="114" cy="64" r="7" fill="#38BDF8"/>
+</svg>

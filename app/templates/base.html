@@ -4,19 +4,22 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{% block title %}{{ app_title }}{% endblock %}</title>
-    <link rel="stylesheet" href="/static/css/style.css?v=3">
+    <link rel="stylesheet" href="/static/css/style.css?v=5">
 </head>
 <body class="{% block body_class %}{% endblock %}">
 <header class="site-header">
     <div class="container header-inner">
         <a class="brand" href="/">
             <span class="brand-mark">ВИТШ</span>
-            <span class="brand-text"><strong>Высшая</strong><strong>ИТ-школа</strong></span>
+            <span class="brand-text">
+                <strong>Высшая ИТ-школа</strong>
+                <span>Костромской госуниверситет</span>
+            </span>
         </a>
-        <div class="brand-title">Электив.ИВИТШ</div>
+        <div class="brand-title">{{ app_title }}</div>
         <nav class="header-actions">
             {% block header_actions %}
-            <a class="btn btn-ghost btn-sm" href="/admin">Личный кабинет</a>
+            <a class="btn btn-ghost btn-sm" href="/admin">Администрирование</a>
             {% endblock %}
         </nav>
     </div>
@@ -29,7 +32,10 @@
 {% endblock %}
 
 <footer class="site-footer">
-    <div class="container">Костромской государственный университет · Высшая ИТ-школа</div>
+    <div class="container footer-inner">
+        <span>Костромской государственный университет · Высшая ИТ-школа</span>
+        <span>Сервис выбора элективных дисциплин</span>
+    </div>
 </footer>
 
 {% block scripts %}{% endblock %}

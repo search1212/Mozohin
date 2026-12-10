@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 240" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="360" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#042F2E"/>
+      <stop offset="1" stop-color="#0F172A"/>
+    </linearGradient>
+  </defs>
+  <rect width="360" height="240" rx="16" fill="url(#bg)"/>
+  <ellipse cx="180" cy="120" rx="122" ry="70" stroke="#2DD4BF" stroke-opacity="0.35" stroke-width="1.5" stroke-dasharray="5 5"/>
+  <ellipse cx="180" cy="120" rx="68" ry="86" stroke="#38BDF8" stroke-opacity="0.35" stroke-width="1.5"/>
+  <ellipse cx="180" cy="120" rx="122" ry="26" stroke="#2DD4BF" stroke-opacity="0.6" stroke-width="2"/>
+  <rect x="114" y="88" width="132" height="64" rx="22" fill="#0F172A" stroke="#5EEAD4" stroke-width="2.5"/>
+  <path d="M164 152C168 140 192 140 196 152" stroke="#5EEAD4" stroke-width="2.5" fill="#042F2E"/>
+  <rect x="130" y="104" width="38" height="28" rx="10" fill="#14B8A6" fill-opacity="0.45"/>
+  <rect x="192" y="104" width="38" height="28" rx="10" fill="#38BDF8" fill-opacity="0.45"/>
+  <rect x="26" y="22" width="76" height="26" rx="8" fill="#134E4A" stroke="#2DD4BF" stroke-opacity="0.45"/>
+  <text x="38" y="39" fill="#99F6E4" font-family="system-ui, sans-serif" font-size="12" font-weight="700">360° · VR</text>
+</svg>

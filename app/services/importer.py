@@ -11,6 +11,7 @@ import aiosqlite
 from app.ai import client as ai_client
 from app.config import settings
 from app.db import repo
+from app.db.db import default_cover_for
 from app.services import electives as electives_service
 from app.services.common import shorten
 from app.services.errors import ServiceError
@@ -39,8 +40,8 @@ USER_PROMPT_TEMPLATE = """Разбери текст на список элект
       "description": "полное описание, темы списком через \\n",
       "teacher": "ФИО преподавателя или пустая строка",
       "teacher_bio": "описание преподавателя или пустая строка",
-      "capacity": 30,
-      "min_capacity": 10,
+      "capacity": 20,
+      "min_capacity": 0,
       "is_active": true,
       "notes": ""
     }}
@@ -155,7 +156,10 @@ def normalize_items(raw_items: list[dict]) -> list[dict]:
             capacity = settings.default_capacity
         capacity = max(1, min(capacity, 500))
         try:
-            min_capacity = int(item.get("min_capacity") or settings.default_min_capacity)
+            raw_min = item.get("min_capacity")
+            min_capacity = (
+                settings.default_min_capacity if raw_min in (None, "") else int(raw_min)
+            )
         except (TypeError, ValueError):
             min_capacity = settings.default_min_capacity
         result.append(
@@ -167,6 +171,7 @@ def normalize_items(raw_items: list[dict]) -> list[dict]:
                 "description": description,
                 "teacher": str(item.get("teacher") or "").strip(),
                 "teacher_bio": str(item.get("teacher_bio") or "").strip(),
+                "image_url": str(item.get("image_url") or default_cover_for(title)).strip(),
                 "capacity": capacity,
                 "min_capacity": max(0, min(min_capacity, capacity)),
                 "is_active": bool(item.get("is_active", True)),

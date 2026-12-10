@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.api.routers import admin, public
 from app.config import settings
-from app.db.db import connect, init_db
+from app.db.db import init_db
 from app.services.errors import ServiceError
 from app.templating import STATIC_DIR
 
@@ -26,17 +26,15 @@ def configure_logging() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Готовит базу и одно соединение на процесс."""
+    """Готовит схему и стартовые данные базы при старте процесса."""
     configure_logging()
     log = logging.getLogger(__name__)
     await init_db(settings.db_path)
-    app.state.db = await connect(settings.db_path)
     log.info("сервис запущен, база: %s", settings.db_path)
     try:
         yield
     finally:
-        await app.state.db.close()
-        log.info("соединение с базой закрыто")
+        log.info("сервис остановлен")
 
 
 app = FastAPI(title=settings.app_title, lifespan=lifespan)
@@ -60,7 +58,10 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 @app.exception_handler(ServiceError)
 async def handle_service_error(request: Request, exc: ServiceError) -> JSONResponse:
     logging.getLogger(__name__).info("ошибка %s: %s", exc.code, exc.message)
-    return JSONResponse(status_code=exc.status, content={"detail": exc.code})
+    return JSONResponse(
+        status_code=exc.status,
+        content={"detail": exc.code, "message": exc.message},
+    )
 
 
 @app.get("/healthz")

@@ -9,15 +9,19 @@ from fastapi.testclient import TestClient
 
 from app.config import settings
 from app.main import app
+from app.services.auth import _failed_logins
 
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
+    _failed_logins.clear()
     monkeypatch.setattr(settings, "db_path", tmp_path / "api.sqlite3")
     monkeypatch.setattr(settings, "secret_key", "test-secret")
     monkeypatch.setattr(settings, "admin_password", "secret")
+    monkeypatch.setattr(settings, "moodle_required", False)
     with TestClient(app) as test_client:
         yield test_client
+    _failed_logins.clear()
 
 
 def _electives_for(catalog: dict, stream_id: int) -> list[dict]:
@@ -428,3 +432,118 @@ def test_admin_crud_and_manual_assignment(client: TestClient) -> None:
     stats = client.get(f"/api/admin/stats?campaign_id={campaign_id}").json()
     waitlist_names = [row["full_name"] for row in stats["waitlist"]]
     assert "Первый Студент Тестович" in waitlist_names
+
+
+def test_default_quota_20_covers_and_open_campaign_stats(client: TestClient) -> None:
+    catalog = client.get("/api/catalog").json()
+    assert catalog["electives"]
+    for elective in catalog["electives"]:
+        assert elective["capacity"] == 20
+        assert elective["image_url"].startswith("/static/img/electives/")
+
+    stream = catalog["streams"][0]
+    chosen_id = _electives_for(catalog, stream["id"])[0]["id"]
+    res = client.post(
+        "/api/submissions",
+        json={
+            "group_code": f"{stream['code']}-1",
+            "full_name": "Морозов Артём Сергеевич",
+            "elective_id": chosen_id,
+        },
+    )
+    assert res.status_code == 201
+
+    client.post("/api/admin/login", json={"password": "secret"})
+    campaign_id = catalog["campaign"]["id"]
+
+    # В открытой кампании статистика показывает живые выборы, а не кидает всех в лист ожидания.
+    open_stats = client.get(f"/api/admin/stats?campaign_id={campaign_id}").json()
+    assert open_stats["is_preliminary"] is True
+    assert open_stats["totals"]["submissions"] == 1
+    assert open_stats["totals"]["assigned"] == 1
+    assert open_stats["totals"]["waitlist"] == 0
+    row = next(item for item in open_stats["electives"] if item["id"] == chosen_id)
+    assert row["enrolled"] == 1
+    assert row["students"][0]["full_name"] == "Морозов Артём Сергеевич"
+
+    # Нельзя удалить электив, который уже выбрали студенты в открытой кампании.
+    del_used = client.delete(f"/api/admin/electives/{chosen_id}")
+    assert del_used.status_code == 409
+    assert del_used.json()["detail"] == "elective_in_use"
+
+
+def test_stale_cookie_isolated_across_campaigns_and_campaign_reopen(client: TestClient) -> None:
+    catalog = client.get("/api/catalog").json()
+    stream = catalog["streams"][0]
+    electives = _electives_for(catalog, stream["id"])
+
+    first_sub = client.post(
+        "/api/submissions",
+        json={
+            "group_code": f"{stream['code']}-1",
+            "full_name": "Кузнецова Анна Павловна",
+            "elective_id": electives[0]["id"],
+        },
+    )
+    assert first_sub.status_code == 201
+
+    client.post("/api/admin/login", json={"password": "secret"})
+    first_campaign_id = catalog["campaign"]["id"]
+    client.post(f"/api/admin/campaigns/{first_campaign_id}/close")
+
+    # Создаём и открываем новую кампанию: старая cookie студента не должна править старую кампанию.
+    future = int(time.time()) + 7 * 86400
+    second_campaign = client.post(
+        "/api/admin/campaigns",
+        json={"title": "Вторая кампания", "closes_at": future},
+    ).json()
+    client.post(f"/api/admin/campaigns/{second_campaign['id']}/open")
+
+    stale_update = client.put("/api/submissions/me", json={"elective_id": electives[1]["id"]})
+    assert stale_update.status_code == 404
+    assert client.get("/api/submissions/me").status_code == 404
+
+    # В админке можно переключаться между кампаниями и видеть раздельные счётчики.
+    state_new = client.get(f"/api/admin/state?campaign_id={second_campaign['id']}").json()
+    e0_new = next(e for e in state_new["electives"] if e["id"] == electives[0]["id"])
+    assert e0_new["enrolled"] == 0
+
+    state_old = client.get(f"/api/admin/state?campaign_id={first_campaign_id}").json()
+    e0_old = next(e for e in state_old["electives"] if e["id"] == electives[0]["id"])
+    assert e0_old["enrolled"] == 1
+
+    # Закрытой кампании можно продлить срок закрытия.
+    extended = client.patch(
+        f"/api/admin/campaigns/{first_campaign_id}",
+        json={"title": "Продлённая первая", "closes_at": future + 86400},
+    )
+    assert extended.status_code == 200
+    assert extended.json()["title"] == "Продлённая первая"
+
+
+def test_admin_image_upload_and_login_rate_limit(client: TestClient) -> None:
+    for _ in range(5):
+        bad = client.post("/api/admin/login", json={"password": "wrong"})
+        assert bad.status_code == 401
+    blocked = client.post("/api/admin/login", json={"password": "secret"})
+    assert blocked.status_code == 429
+    assert blocked.json()["detail"] == "rate_limited"
+
+    _failed_logins.clear()
+    assert client.post("/api/admin/login", json={"password": "secret"}).status_code == 200
+
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"></svg>'
+    uploaded = client.post(
+        "/api/admin/upload-image",
+        files={"file": ("cover.svg", svg, "image/svg+xml")},
+    )
+    assert uploaded.status_code == 200
+    assert uploaded.json()["url"].startswith("/static/img/uploads/")
+
+    xss_svg = b'<svg><script>alert(1)</script></svg>'
+    rejected = client.post(
+        "/api/admin/upload-image",
+        files={"file": ("bad.svg", xss_svg, "image/svg+xml")},
+    )
+    assert rejected.status_code == 400
+    assert rejected.json()["detail"] == "image_format_invalid"

@@ -2,64 +2,87 @@
 
 {% block title %}Админка · {{ app_title }}{% endblock %}
 
+{% block header_actions %}
+<a class="btn btn-ghost btn-sm" href="/">Открыть сайт</a>
+<button class="btn btn-ghost btn-sm" id="logout" type="button">Выйти</button>
+{% endblock %}
+
 {% block content %}
 <div class="admin-main">
-    <div class="panel-head">
-        <h1 class="section-title" style="margin:0">Админка</h1>
-        <div style="display:flex; gap:8px; align-items:center;">
+    <div class="admin-topbar">
+        <div>
+            <h1 class="section-title" style="margin:0">Панель управления</h1>
+            <div class="meta" id="live-campaign-hint"></div>
+        </div>
+        <div class="admin-topbar-controls">
+            <div class="campaign-picker" id="campaign-switcher-wrap" hidden>
+                <label for="campaign-switcher">Кампания:</label>
+                <select id="campaign-switcher"></select>
+            </div>
             <span class="badge" id="campaign-badge"></span>
-            <a class="btn btn-ghost btn-sm" href="/">На сайт</a>
-            <button class="btn btn-ghost btn-sm" id="logout" type="button">Выйти</button>
         </div>
     </div>
 
     <div class="tabs" id="tabs">
-        <button class="tab active" data-tab="campaign" type="button">Кампания</button>
+        <button class="tab active" data-tab="campaign" type="button">Кампании</button>
         <button class="tab" data-tab="streams" type="button">Потоки</button>
         <button class="tab" data-tab="electives" type="button">Элективы</button>
         <button class="tab" data-tab="import" type="button">Импорт из текста</button>
-        <button class="tab" data-tab="results" type="button">Результаты</button>
+        <button class="tab" data-tab="results" type="button">Списки и результаты</button>
     </div>
 
     <section class="panel active" id="panel-campaign">
-        <div class="panel-head"><h2>Кампании выбора</h2></div>
+        <div class="panel-head"><h2>Выбранная кампания</h2></div>
         <div class="card" id="campaign-current"></div>
 
         <div class="card" style="margin-top:16px;">
-            <h3>Новая кампания</h3>
-            <form id="campaign-form" class="form-grid">
+            <h3>Создать новую кампанию</h3>
+            <form id="campaign-form" class="form-grid" style="margin-top:12px;">
                 <div class="field field-full">
-                    <label for="campaign-title">Название</label>
-                    <input id="campaign-title" type="text" placeholder="Выбор элективов 2026/2027">
+                    <label for="campaign-title">Название кампании</label>
+                    <input id="campaign-title" type="text" placeholder="Выбор элективов 2026/2027" required>
                 </div>
                 <div class="field">
-                    <label for="campaign-closes">Закрытие</label>
-                    <input id="campaign-closes" type="datetime-local">
+                    <label for="campaign-opens">Дата открытия</label>
+                    <input id="campaign-opens" type="datetime-local">
                 </div>
-                <div class="field" style="display:flex; align-items:flex-end;">
+                <div class="field">
+                    <label for="campaign-closes">Дата закрытия</label>
+                    <input id="campaign-closes" type="datetime-local" required>
+                </div>
+                <div class="field field-full" style="margin-bottom:4px;">
+                    <label class="check" style="margin:0;">
+                        <input type="checkbox" id="campaign-open-now">
+                        <span>Сразу открыть приём заявок (если нет другой открытой кампании)</span>
+                    </label>
+                </div>
+                <div class="field field-full">
                     <button class="btn" type="submit">Создать кампанию</button>
+                    <div class="form-error" id="campaign-error"></div>
                 </div>
             </form>
-            <div class="form-error" id="campaign-error"></div>
         </div>
 
-        <div id="campaign-list" style="margin-top:16px; display:grid; gap:12px;"></div>
+        <div class="panel-head" style="margin-top:22px;">
+            <h2>Все кампании</h2>
+        </div>
+        <div id="campaign-list" style="display:grid; gap:12px;"></div>
     </section>
 
     <section class="panel" id="panel-streams">
         <div class="panel-head">
-            <h2>Потоки</h2>
+            <h2>Учебные потоки</h2>
             <button class="btn" id="stream-add" type="button">Добавить поток</button>
         </div>
         <div class="table-wrap">
             <table>
                 <thead>
                 <tr>
-                    <th>Код</th>
+                    <th>Шифр потока</th>
                     <th>Курс</th>
-                    <th>Расшифровка</th>
+                    <th>Направление / расшифровка</th>
                     <th>Статус</th>
-                    <th></th>
+                    <th style="width:190px">Действия</th>
                 </tr>
                 </thead>
                 <tbody id="stream-rows"></tbody>
@@ -69,21 +92,24 @@
 
     <section class="panel" id="panel-electives">
         <div class="panel-head">
-            <h2>Элективы</h2>
+            <div>
+                <h2>Каталог элективов</h2>
+                <div class="meta" id="elective-campaign-context"></div>
+            </div>
             <button class="btn" id="elective-add" type="button">Добавить электив</button>
         </div>
-        <div class="admin-grid" id="elective-grid"></div>
+        <div class="admin-elective-list" id="elective-grid"></div>
     </section>
 
     <section class="panel" id="panel-import">
-        <div class="panel-head"><h2>Импорт из текста</h2></div>
+        <div class="panel-head"><h2>Импорт элективов из текста</h2></div>
         <div class="card">
             <div class="field">
-                <label for="import-text">Текст с описаниями элективов</label>
+                <label for="import-text">Текст с описаниями дисциплин</label>
                 <textarea id="import-text" rows="10"
                           placeholder="1. Технологическое предпринимательство&#10;Курс последовательно проведёт студентов...&#10;Преподаватель — Борисов Александр Сергеевич."></textarea>
                 <div class="field-hint">
-                    ИИ разберёт названия, описания, преподавателей и квоты. Черновик можно править перед сохранением.
+                    ИИ или встроенный парсер выделит названия, описания, преподавателей и квоты (по умолчанию {{ default_capacity }} мест). Черновик можно отредактировать перед сохранением.
                 </div>
             </div>
             <div class="field">
@@ -91,8 +117,8 @@
                 <div id="import-streams" class="chips"></div>
             </div>
             <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
-                <button class="btn" id="import-parse" type="button">Разобрать</button>
-                <button class="btn btn-ghost" id="import-save" type="button" disabled>Сохранить элективы</button>
+                <button class="btn" id="import-parse" type="button">Разобрать текст</button>
+                <button class="btn btn-ghost" id="import-save" type="button" disabled>Сохранить в каталог</button>
                 <span class="badge" id="import-source" hidden></span>
             </div>
             <div class="form-error" id="import-error"></div>
@@ -102,8 +128,9 @@
 
     <section class="panel" id="panel-results">
         <div class="panel-head">
-            <h2>Результаты распределения</h2>
-            <div style="display:flex; gap:8px; align-items:center;">
+            <h2>Списки записавшихся и результаты</h2>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                <select id="results-campaign-select" style="width:auto; min-width:220px;"></select>
                 <button class="btn btn-ghost btn-sm" id="results-refresh" type="button">Обновить</button>
                 <a class="btn btn-sm" id="results-csv" href="#">Скачать CSV</a>
             </div>
@@ -115,7 +142,7 @@
 <dialog class="dialog" id="campaign-dialog">
     <div class="dialog-body">
         <div class="dialog-head">
-            <h3 id="campaign-dialog-title">Кампания</h3>
+            <h3 id="campaign-dialog-title">Редактирование кампании</h3>
             <button class="close-x" type="button" data-close="campaign-dialog">×</button>
         </div>
         <form id="campaign-edit-form">
@@ -126,14 +153,15 @@
                 </div>
                 <div class="field">
                     <label for="campaign-edit-opens">Открытие</label>
-                    <input id="campaign-edit-opens" type="datetime-local">
+                    <input id="campaign-edit-opens" type="datetime-local" required>
                 </div>
                 <div class="field">
                     <label for="campaign-edit-closes">Закрытие</label>
-                    <input id="campaign-edit-closes" type="datetime-local">
+                    <input id="campaign-edit-closes" type="datetime-local" required>
                 </div>
                 <div class="field field-full">
                     <div class="field-hint" id="campaign-edit-hint"></div>
+                    <div class="form-error" id="campaign-edit-error"></div>
                 </div>
             </div>
             <div class="dialog-actions">
@@ -153,24 +181,25 @@
         <form id="stream-form">
             <div class="form-grid">
                 <div class="field">
-                    <label for="stream-code">Шифр группы</label>
-                    <input id="stream-code" type="text" placeholder="23-ИСбо" required>
-                    <div class="field-hint">Год поступления и программа, например 23-ИСбо.</div>
+                    <label for="stream-code">Шифр потока</label>
+                    <input id="stream-code" type="text" placeholder="24-ИСбо" required>
+                    <div class="field-hint">Формат: год поступления и программа (например, 24-ИСбо).</div>
                 </div>
                 <div class="field">
                     <label for="stream-course">Курс обучения</label>
                     <input id="stream-course" type="text" disabled value="Определится по шифру">
-                    <div class="field-hint">Курс студента определяется автоматически по году в шифре группы.</div>
+                    <div class="field-hint">Рассчитывается автоматически относительно учебного года.</div>
                 </div>
-                <div class="field">
-                    <label for="stream-title">Расшифровка</label>
+                <div class="field field-full">
+                    <label for="stream-title">Расшифровка направления</label>
                     <input id="stream-title" type="text" placeholder="Информационные системы, бакалавриат">
                 </div>
                 <div class="field field-full">
                     <label class="check" style="margin:0;">
                         <input type="checkbox" id="stream-active" checked>
-                        <span>Поток активен и виден студентам</span>
+                        <span>Поток активен и доступен для входа студентов</span>
                     </label>
+                    <div class="form-error" id="stream-edit-error"></div>
                 </div>
             </div>
             <div class="dialog-actions">
@@ -181,40 +210,57 @@
     </div>
 </dialog>
 
-<dialog class="dialog" id="elective-dialog">
+<dialog class="dialog dialog-wide" id="elective-dialog">
     <div class="dialog-body">
         <div class="dialog-head">
             <h3 id="elective-dialog-title">Электив</h3>
             <button class="close-x" type="button" data-close="elective-dialog">×</button>
         </div>
-        <form id="elective-form">
+        <form id="elective-form" class="modal-scroll" style="padding-top:0;">
             <div class="form-grid">
                 <div class="field field-full">
-                    <label for="e-title">Название</label>
+                    <label for="e-title">Название дисциплины</label>
                     <input id="e-title" type="text" required>
                 </div>
                 <div class="field field-full">
-                    <label for="e-short">Краткое описание</label>
+                    <label>Обложка курса</label>
+                    <div class="image-picker-row">
+                        <img class="image-preview" id="e-image-preview" src="/static/img/electives/default.svg" alt="Превью">
+                        <div>
+                            <input id="e-image" type="text" placeholder="/static/img/electives/... или загрузите файл">
+                            <div class="image-upload-actions">
+                                <label class="btn btn-ghost btn-sm" style="margin:0; cursor:pointer;">
+                                    <span>Загрузить картинку</span>
+                                    <input id="e-image-file" type="file" accept=".png,.jpg,.jpeg,.webp,.svg,.gif" hidden>
+                                </label>
+                                <button class="btn btn-ghost btn-sm" id="e-image-clear" type="button">Сбросить</button>
+                            </div>
+                            <div class="field-hint">PNG, JPG, WebP или SVG до 5 МБ. Если поле пустое, подставится стандартная обложка.</div>
+                        </div>
+                    </div>
+                </div>
+                <div class="field field-full">
+                    <label for="e-short">Краткое описание (для списка)</label>
                     <input id="e-short" type="text">
                 </div>
                 <div class="field field-full">
-                    <label for="e-description">Полное описание</label>
-                    <textarea id="e-description" rows="7"></textarea>
+                    <label for="e-description">Полное описание и темы курса</label>
+                    <textarea id="e-description" rows="6"></textarea>
                 </div>
                 <div class="field">
                     <label for="e-teacher">Преподаватель</label>
                     <input id="e-teacher" type="text">
                 </div>
                 <div class="field">
-                    <label for="e-capacity">Вместимость</label>
-                    <input id="e-capacity" type="number" min="1" max="500" value="30">
+                    <label for="e-capacity">Общая квота мест</label>
+                    <input id="e-capacity" type="number" min="1" max="500" value="{{ default_capacity }}">
                 </div>
                 <div class="field">
-                    <label for="e-min">Минимальный набор</label>
-                    <input id="e-min" type="number" min="0" max="500" value="10">
+                    <label for="e-min">Минимальный набор (0 — без отмены)</label>
+                    <input id="e-min" type="number" min="0" max="500" value="{{ default_min_capacity }}">
                 </div>
                 <div class="field">
-                    <label for="e-sort">Порядок</label>
+                    <label for="e-sort">Порядок сортировки</label>
                     <input id="e-sort" type="number" value="0">
                 </div>
                 <div class="field field-full">
@@ -222,24 +268,25 @@
                     <textarea id="e-teacher-bio" rows="3"></textarea>
                 </div>
                 <div class="field field-full">
-                    <label for="e-notes">Служебная заметка</label>
+                    <label for="e-notes">Служебная заметка (видна только в админке)</label>
                     <input id="e-notes" type="text">
                 </div>
                 <div class="field field-full">
-                    <label>Потоки</label>
+                    <label>Доступность потокам и индивидуальные квоты</label>
                     <div id="e-links"></div>
-                    <div class="field-hint">Отметьте потоки, которым доступен электив. Мест — общая вместимость электива.</div>
+                    <div class="field-hint">Отметьте потоки. Если справа оставить квоту пустой — действует общая квота электива.</div>
                 </div>
                 <div class="field field-full">
                     <label class="check" style="margin:0;">
                         <input type="checkbox" id="e-active" checked>
-                        <span>Электив активен и доступен студентам</span>
+                        <span>Электив активен и отображается студентам</span>
                     </label>
+                    <div class="form-error" id="elective-edit-error"></div>
                 </div>
             </div>
             <div class="dialog-actions">
                 <button class="btn btn-ghost" type="button" data-close="elective-dialog">Отмена</button>
-                <button class="btn" type="submit">Сохранить</button>
+                <button class="btn" type="submit">Сохранить электив</button>
             </div>
         </form>
     </div>
@@ -250,5 +297,5 @@
 
 {% block scripts %}
 <script id="state-data" type="application/json">{{ state | tojson }}</script>
-<script src="/static/js/admin.js?v=3"></script>
+<script src="/static/js/admin.js?v=4"></script>
 {% endblock %}

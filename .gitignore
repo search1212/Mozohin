@@ -11,6 +11,9 @@ __pycache__/
 *.sqlite3
 *.sqlite3-wal
 *.sqlite3-shm
+data/
+uploads/
+app/static/img/uploads/
 
 # Логи и временные файлы
 *.log

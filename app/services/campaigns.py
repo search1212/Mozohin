@@ -26,11 +26,11 @@ def serialize_campaign(campaign: dict, *, now_ts: int | None = None) -> dict:
 
 
 async def get_current(db: aiosqlite.Connection) -> dict | None:
-    """Текущая кампания: открытая, иначе последняя созданная.
+    """Текущая кампания для студентов: открытая, иначе последняя созданная.
 
     Открытая кампания важнее более новой черновой: создание черновика не должно
     скрывать от студентов идущий приём выбора. Все просроченные открытые
-    кампании закрываются автоматически.
+    кампании закрываются атомарно.
     """
     campaigns = await repo.list_campaigns(db)
     if not campaigns:
@@ -40,8 +40,9 @@ async def get_current(db: aiosqlite.Connection) -> dict | None:
     closed_something = False
     for campaign in campaigns:
         if campaign["status"] == "open" and now_ts >= int(campaign["closes_at"]):
-            log.info("кампания %s закрыта автоматически по сроку", campaign["id"])
-            await close_campaign(db, int(campaign["id"]))
+            if await repo.close_campaign_atomic(db, int(campaign["id"]), now_ts):
+                log.info("кампания %s закрыта автоматически по сроку", campaign["id"])
+                await run_distribution(db, int(campaign["id"]))
             closed_something = True
     if closed_something:
         campaigns = await repo.list_campaigns(db)
@@ -86,6 +87,8 @@ async def create_campaign(db: aiosqlite.Connection, payload: dict) -> dict:
         db, title=title, opens_at=opens_at, closes_at=closes_at, status="draft"
     )
     campaign = await repo.get_campaign(db, campaign_id)
+    if campaign:
+        campaign["submissions"] = 0
     return serialize_campaign(campaign or {})
 
 
@@ -98,14 +101,6 @@ async def update_campaign(
 
     title = _validate_title(payload.get("title", campaign["title"]))
     opens_at, closes_at = _parse_dates(payload, campaign)
-    if campaign["status"] == "closed" and (
-        opens_at != int(campaign["opens_at"]) or closes_at != int(campaign["closes_at"])
-    ):
-        raise ServiceError(
-            "campaign_closed",
-            "У закрытой кампании нельзя менять сроки",
-            status=409,
-        )
     if campaign["status"] == "open" and closes_at <= repo.now():
         raise ServiceError(
             "campaign_dates_invalid",
@@ -116,6 +111,8 @@ async def update_campaign(
         db, campaign_id, title=title, opens_at=opens_at, closes_at=closes_at
     )
     updated = await repo.get_campaign(db, campaign_id)
+    if updated:
+        updated["submissions"] = await repo.campaign_submissions_count(db, campaign_id)
     return serialize_campaign(updated or {})
 
 
@@ -139,7 +136,7 @@ async def open_campaign(db: aiosqlite.Connection, campaign_id: int) -> dict:
     if int(campaign["closes_at"]) <= repo.now():
         raise ServiceError(
             "campaign_dates_invalid",
-            "Срок закрытия уже прошёл — измените дату кампании",
+            "Срок закрытия уже прошёл — продлите дату закрытия перед открытием",
             status=409,
         )
 
@@ -154,6 +151,8 @@ async def open_campaign(db: aiosqlite.Connection, campaign_id: int) -> dict:
     await repo.update_campaign_status(db, campaign_id, "open", closed_at=None)
     await repo.clear_assignments(db, campaign_id, keep_manual=False)
     updated = await repo.get_campaign(db, campaign_id)
+    if updated:
+        updated["submissions"] = await repo.campaign_submissions_count(db, campaign_id)
     return serialize_campaign(updated or {})
 
 
@@ -165,6 +164,12 @@ async def close_campaign(db: aiosqlite.Connection, campaign_id: int) -> dict:
         run = await repo.latest_distribution_run(db, campaign_id)
         return run["summary"] if run else {"campaign_id": campaign_id, "already_closed": True}
 
-    await repo.update_campaign_status(db, campaign_id, "closed", closed_at=repo.now())
-    summary = await run_distribution(db, campaign_id)
-    return summary
+    now_ts = repo.now()
+    if campaign["status"] == "open":
+        if not await repo.close_campaign_atomic(db, campaign_id, now_ts):
+            run = await repo.latest_distribution_run(db, campaign_id)
+            return run["summary"] if run else {"campaign_id": campaign_id, "already_closed": True}
+    else:
+        await repo.update_campaign_status(db, campaign_id, "closed", closed_at=now_ts)
+
+    return await run_distribution(db, campaign_id)

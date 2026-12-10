@@ -8,6 +8,7 @@ import aiosqlite
 
 from app.config import settings
 from app.db import repo
+from app.db.db import default_cover_for
 from app.services.common import shorten
 from app.services.errors import ServiceError
 
@@ -16,12 +17,27 @@ log = logging.getLogger(__name__)
 MAX_TITLE = 200
 MAX_SHORT = 400
 MAX_DESCRIPTION = 8000
+MAX_IMAGE_URL = 500
 
 
 def _as_bool(value: object) -> bool:
     if isinstance(value, str):
         return value.strip().lower() in {"1", "true", "yes", "on"}
     return bool(value)
+
+
+def _validate_image_url(raw: object, title: str) -> str:
+    url = str(raw or "").strip()
+    if not url:
+        return default_cover_for(title)
+    if len(url) > MAX_IMAGE_URL:
+        raise ServiceError("elective_image_invalid", "Ссылка на обложку слишком длинная")
+    if not (url.startswith("/") or url.startswith("https://") or url.startswith("http://")):
+        raise ServiceError(
+            "elective_image_invalid",
+            "Обложка должна начинаться с /static/... или https://...",
+        )
+    return url
 
 
 def validate_elective(payload: dict, *, current: dict | None = None) -> dict:
@@ -42,6 +58,12 @@ def validate_elective(payload: dict, *, current: dict | None = None) -> dict:
         short = shorten(description)
     if len(short) > MAX_SHORT:
         short = shorten(short, MAX_SHORT)
+
+    raw_image = merged.get("image_url")
+    if "image_url" in payload and not str(payload.get("image_url") or "").strip():
+        image_url = ""
+    else:
+        image_url = _validate_image_url(raw_image, title)
 
     try:
         capacity = int(merged.get("capacity", settings.default_capacity))
@@ -67,6 +89,7 @@ def validate_elective(payload: dict, *, current: dict | None = None) -> dict:
         "description": description,
         "teacher": (merged.get("teacher") or "").strip(),
         "teacher_bio": (merged.get("teacher_bio") or "").strip(),
+        "image_url": image_url,
         "capacity": capacity,
         "min_capacity": min_capacity,
         "is_active": int(_as_bool(merged.get("is_active", True))),
@@ -118,7 +141,7 @@ async def update_elective(db: aiosqlite.Connection, elective_id: int, payload: d
     flat_current = {key: current[key] for key in current if key != "streams"}
     fields = validate_elective(payload, current=flat_current)
     await repo.update_elective(db, elective_id, fields)
-    if "links" in payload:
+    if "links" in payload and payload["links"] is not None:
         await repo.set_elective_streams(db, elective_id, normalize_links(payload["links"]))
     elective = await repo.get_elective(db, elective_id)
     return elective or {}
@@ -128,25 +151,46 @@ async def delete_elective(db: aiosqlite.Connection, elective_id: int) -> None:
     elective = await repo.get_elective(db, elective_id)
     if not elective:
         raise ServiceError("elective_not_found", "Электив не найден", status=404)
-    if await repo.elective_assignments_count(db, elective_id):
+    if await repo.elective_assignments_count(
+        db, elective_id
+    ) or await repo.elective_choices_count(db, elective_id):
         raise ServiceError(
             "elective_in_use",
-            "На электив уже есть назначения — деактивируйте его вместо удаления",
+            "Электив уже выбран студентами или есть в распределении — скройте его вместо удаления",
             status=409,
         )
     await repo.delete_elective(db, elective_id)
 
 
-async def catalog_for_stream(db: aiosqlite.Connection, stream_id: int) -> list[dict]:
+async def catalog_for_stream(
+    db: aiosqlite.Connection,
+    stream_id: int,
+    *,
+    campaign_id: int | None = None,
+    campaign_status: str | None = None,
+) -> list[dict]:
     """Каталог активных элективов потока для формы выбора."""
-    electives = await repo.electives_for_stream(db, stream_id, active_only=True)
+    electives = await repo.electives_for_stream(
+        db,
+        stream_id,
+        active_only=True,
+        campaign_id=campaign_id,
+        campaign_status=campaign_status,
+    )
     for elective in electives:
         elective["remaining"] = max(0, int(elective["limit"]) - int(elective["enrolled"]))
     return electives
 
 
-async def serialize_for_admin(db: aiosqlite.Connection) -> list[dict]:
-    electives = await repo.list_electives(db)
+async def serialize_for_admin(
+    db: aiosqlite.Connection,
+    *,
+    campaign_id: int | None = None,
+    campaign_status: str | None = None,
+) -> list[dict]:
+    electives = await repo.list_electives(
+        db, campaign_id=campaign_id, campaign_status=campaign_status
+    )
     for elective in electives:
         elective["is_active"] = bool(elective["is_active"])
         elective["stream_ids"] = [link["stream_id"] for link in elective["streams"]]

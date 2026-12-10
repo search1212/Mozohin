@@ -53,11 +53,17 @@ python -m ruff check app tests
 | `ADMIN_PASSWORD` | пароль админки | `admin` |
 | `SECRET_KEY` | подпись cookie | `dev-secret-change-me` |
 | `MAX_CHOICES` | сколько элективов обязан выбрать студент | `1` |
-| `DEFAULT_CAPACITY` | вместимость электива по умолчанию | `30` |
+| `DEFAULT_CAPACITY` | вместимость электива по умолчанию | `20` |
 | `DEFAULT_MIN_CAPACITY` | минимальный набор по умолчанию (`0` — отмена отключена) | `0` |
 | `OPENROUTER_API_KEY` | ключ для ИИ-разбора текста | — |
 | `OPENROUTER_MODEL` | модель разбора | `openai/gpt-4o-mini` |
 | `AI_TIMEOUT` | таймаут запроса к модели, секунды | `45` |
+| `MOODLE_URL` | адрес СДО на Moodle | `https://sdo.kosgos.ru` |
+| `MOODLE_SERVICE` | сервис веб-API Moodle | `moodle_mobile_app` |
+| `MOODLE_TIMEOUT` | таймаут запросов к СДО, секунды | `15` |
+| `MOODLE_REQUIRED` | обязательный вход через СДО | `true` |
+| `MOODLE_STRICT_GROUP` | отклонять вход, если группа не указана в СДО | `false` |
+| `MOODLE_ADMIN_TOKEN` | опциональный сервисный токен Moodle | — |
 | `LOG_LEVEL` | уровень логирования | `INFO` |
 
 Без ключа OpenRouter импорт работает через локальный парсер: заголовки вида `1. Название`,
@@ -89,6 +95,20 @@ app/
 docs/specs/              спецификации: модель данных, потоки, алгоритм, API, стиль
 tests/                   pytest
 ```
+
+## Выкладка на сервер (Docker + Nginx)
+
+1. Подготовьте `.env` на сервере с надёжным паролем и секретом:
+   ```bash
+   cp .env.example .env
+   python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+   # укажите сгенерированную строку в SECRET_KEY и задайте сильный ADMIN_PASSWORD
+   ```
+2. Запустите контейнер с сохранением БД в `./data` и загруженных обложек в `./uploads`:
+   ```bash
+   docker compose up -d --build
+   ```
+3. Настройте Nginx по шаблону `deploy/nginx.conf` и выпустите HTTPS-сертификат (например, через `certbot --nginx`). При проксировании по HTTPS флаг `Secure` для cookie включается автоматически (`COOKIE_SECURE=auto`).
 
 ## Тесты
 
