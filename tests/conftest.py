@@ -20,3 +20,14 @@ async def db(tmp_path) -> AsyncIterator:
         yield connection
     finally:
         await connection.close()
+
+
+import pytest
+from app.services import auth as auth_service
+
+
+@pytest.fixture(autouse=True)
+def _reset_choice_rate_limit():
+    auth_service._choice_actions.clear()
+    yield
+    auth_service._choice_actions.clear()

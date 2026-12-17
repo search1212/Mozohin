@@ -857,3 +857,105 @@ async def get_import_batch(db: aiosqlite.Connection, batch_id: int) -> dict | No
     async with db.execute("SELECT * FROM import_batches WHERE id = ?", (batch_id,)) as cur:
         row = await cur.fetchone()
     return dict(row) if row else None
+
+
+async def add_wishlist_item(
+    db: aiosqlite.Connection,
+    *,
+    campaign_id: int,
+    stream_id: int,
+    full_name: str,
+    normalized_name: str,
+    group_code: str,
+    elective_id: int,
+) -> dict:
+    await db.execute(
+        """
+        INSERT INTO wishlist (
+            campaign_id, stream_id, full_name, normalized_name, group_code, elective_id
+        )
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(campaign_id, stream_id, normalized_name, elective_id)
+        DO UPDATE SET full_name = excluded.full_name, group_code = excluded.group_code
+        """,
+        (campaign_id, stream_id, full_name, normalized_name, group_code, elective_id),
+    )
+    await db.commit()
+    async with db.execute(
+        """
+        SELECT * FROM wishlist
+        WHERE campaign_id = ? AND stream_id = ? AND normalized_name = ? AND elective_id = ?
+        """,
+        (campaign_id, stream_id, normalized_name, elective_id),
+    ) as cur:
+        row = await cur.fetchone()
+    return dict(row)
+
+
+async def remove_wishlist_item(
+    db: aiosqlite.Connection,
+    *,
+    campaign_id: int,
+    stream_id: int,
+    normalized_name: str,
+    elective_id: int,
+) -> bool:
+    cur = await db.execute(
+        """
+        DELETE FROM wishlist
+        WHERE campaign_id = ? AND stream_id = ? AND normalized_name = ? AND elective_id = ?
+        """,
+        (campaign_id, stream_id, normalized_name, elective_id),
+    )
+    await db.commit()
+    return cur.rowcount > 0
+
+
+async def list_wishlist_for_student(
+    db: aiosqlite.Connection,
+    *,
+    campaign_id: int,
+    stream_id: int,
+    normalized_name: str,
+) -> list[dict]:
+    async with db.execute(
+        """
+        SELECT w.*, e.title AS elective_title
+        FROM wishlist w
+        JOIN electives e ON e.id = w.elective_id
+        WHERE w.campaign_id = ? AND w.stream_id = ? AND w.normalized_name = ?
+        ORDER BY w.created_at, w.id
+        """,
+        (campaign_id, stream_id, normalized_name),
+    ) as cur:
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def wishlist_counts(db: aiosqlite.Connection, campaign_id: int) -> dict[int, int]:
+    async with db.execute(
+        """
+        SELECT elective_id, COUNT(*) AS cnt
+        FROM wishlist
+        WHERE campaign_id = ?
+        GROUP BY elective_id
+        """,
+        (campaign_id,),
+    ) as cur:
+        return {int(r["elective_id"]): int(r["cnt"]) for r in await cur.fetchall()}
+
+
+async def list_wishlist_by_campaign(
+    db: aiosqlite.Connection, campaign_id: int
+) -> list[dict]:
+    async with db.execute(
+        """
+        SELECT w.*, s.code AS stream_code, e.title AS elective_title
+        FROM wishlist w
+        JOIN streams s ON s.id = w.stream_id
+        JOIN electives e ON e.id = w.elective_id
+        WHERE w.campaign_id = ?
+        ORDER BY w.created_at, w.id
+        """,
+        (campaign_id,),
+    ) as cur:
+        return [dict(r) for r in await cur.fetchall()]

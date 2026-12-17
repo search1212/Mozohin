@@ -17,6 +17,29 @@
 
     /* ------------------------------------------------------------- утилиты */
 
+    function uiConfirm(message, okLabel = 'Подтвердить') {
+        return new Promise((resolve) => {
+            const dlg = $('confirm-dialog');
+            if (!dlg) {
+                resolve(window.confirm(message));
+                return;
+            }
+            $('confirm-message').textContent = message;
+            $('confirm-ok').textContent = okLabel;
+            const cleanup = (val) => {
+                dlg.close();
+                $('confirm-ok').onclick = null;
+                $('confirm-cancel').onclick = null;
+                $('confirm-close').onclick = null;
+                resolve(val);
+            };
+            $('confirm-ok').onclick = () => cleanup(true);
+            $('confirm-cancel').onclick = () => cleanup(false);
+            $('confirm-close').onclick = () => cleanup(false);
+            dlg.showModal();
+        });
+    }
+
     function toast(message, kind = 'ok') {
         const node = $('toast');
         if (!node) return;
@@ -400,7 +423,7 @@
     }
 
     async function reopenClosedCampaign(campaign) {
-        const ok = window.confirm(
+        const ok = await uiConfirm(
             `Переоткрыть закрытую кампанию «${campaign.title}»?\n\n` +
             'Текущее распределение и ручные правки этой кампании будут сброшены, а студенты снова смогут менять выбор.'
         );
@@ -419,7 +442,7 @@
     }
 
     async function closeCampaign(campaignId) {
-        if (!window.confirm('Закрыть приём заявок и запустить итоговое распределение по квотам?')) return;
+        if (!(await uiConfirm('Закрыть приём заявок и запустить итоговое распределение по квотам?', 'Закрыть'))) return;
         try {
             const summary = await api(`/api/admin/campaigns/${campaignId}/close`, 'POST');
             selectedCampaignId = campaignId;
@@ -541,9 +564,10 @@
     }
 
     async function deleteCampaign(campaign) {
-        if (!window.confirm(
-            `Удалить черновик кампании «${campaign.title}»? Действие необратимо.`
-        )) return;
+        if (!(await uiConfirm(
+            `Удалить черновик кампании «${campaign.title}»? Действие необратимо.`,
+            'Удалить'
+        ))) return;
         try {
             await api(`/api/admin/campaigns/${campaign.id}`, 'DELETE');
             if (selectedCampaignId === campaign.id) {
@@ -649,7 +673,7 @@
     }
 
     async function deleteStream(streamId) {
-        if (!window.confirm('Удалить поток? Если у потока уже есть заявки студентов, удаление будет отклонено.')) return;
+        if (!(await uiConfirm('Удалить поток? Если у потока уже есть заявки студентов, удаление будет отклонено.', 'Удалить'))) return;
         try {
             await api(`/api/admin/streams/${streamId}`, 'DELETE');
             await refreshState();
@@ -765,7 +789,9 @@
             edit.type = 'button';
             edit.className = 'btn btn-sm btn-ghost';
             edit.textContent = 'Изменить';
-            edit.addEventListener('click', () => openElectiveDialog(elective));
+            edit.addEventListener('click', () => {
+                window.location.href = `/admin/electives/${elective.id}/edit`;
+            });
             const remove = document.createElement('button');
             remove.type = 'button';
             remove.className = 'btn btn-sm btn-danger';
@@ -886,7 +912,7 @@
     }
 
     async function deleteElective(electiveId) {
-        if (!window.confirm('Удалить электив? Если на него уже записались студенты, удаление будет отклонено.')) return;
+        if (!(await uiConfirm('Удалить электив? Если на него уже записались студенты, удаление будет отклонено.', 'Удалить'))) return;
         try {
             await api(`/api/admin/electives/${electiveId}`, 'DELETE');
             await refreshState();
@@ -1144,6 +1170,9 @@
         const statsByElectiveId = new Map(stats.electives.map((item) => [item.id, item]));
 
         $('results-csv').href = `/api/admin/stats.csv?campaign_id=${stats.campaign.id}`;
+        if ($('results-xlsx')) {
+            $('results-xlsx').href = `/api/admin/stats.xlsx?campaign_id=${stats.campaign.id}`;
+        }
 
         const head = document.createElement('div');
         head.className = 'panel-head';
@@ -1416,7 +1445,9 @@
         });
         $('stream-form').addEventListener('submit', saveStream);
 
-        $('elective-add').addEventListener('click', () => openElectiveDialog(null));
+        $('elective-add').addEventListener('click', () => {
+            window.location.href = '/admin/electives/new';
+        });
         $('e-image').addEventListener('input', (e) => updateImagePreview(e.target.value));
         $('e-image-file').addEventListener('change', handleImageUpload);
         $('e-image-clear').addEventListener('click', () => {

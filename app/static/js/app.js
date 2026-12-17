@@ -15,6 +15,7 @@
         closed: !data.campaign || data.campaign.status !== 'open',
         modalElectiveId: null,
         sdoTicket: null,
+        wishlistIds: new Set(),
         busy: false,
     };
 
@@ -347,10 +348,15 @@
         const quotaNumbers = document.createElement('div');
         quotaNumbers.className = 'course-quota-head';
         const leftLabel = document.createElement('span');
-        leftLabel.className = 'course-seats-left' + (quota.remaining <= 4 ? ' is-low' : '');
-        leftLabel.textContent = quota.remaining > 0
-            ? `Свободно ${quota.remaining} из ${quota.limit}`
-            : `Мест нет (0 из ${quota.limit})`;
+        const showLow = !isSelected && quota.remaining <= 4;
+        leftLabel.className = 'course-seats-left' + (showLow ? ' is-low' : '');
+        if (quota.remaining > 0) {
+            leftLabel.textContent = `Свободно ${quota.remaining} из ${quota.limit}`;
+        } else if (isSelected) {
+            leftLabel.textContent = `Группа заполнена (${quota.enrolled} из ${quota.limit})`;
+        } else {
+            leftLabel.textContent = `Мест нет (0 из ${quota.limit})`;
+        }
         quotaNumbers.append(leftLabel);
         quotaWrap.append(quotaNumbers);
 
@@ -361,7 +367,9 @@
         progress.className = 'progress';
         const bar = document.createElement('div');
         bar.className = 'bar'
-            + (quota.remaining <= 0 ? ' full' : (quota.remaining <= 4 ? ' warn' : ''));
+            + (isSelected
+                ? ' is-enrolled'
+                : (quota.remaining <= 0 ? ' full' : (quota.remaining <= 4 ? ' warn' : '')));
         bar.style.width = `${percent}%`;
         progress.append(bar);
         quotaWrap.append(progress);
@@ -371,20 +379,74 @@
         actions.className = 'course-actions';
 
         if (isSelected) {
-            const chosenBtn = document.createElement('button');
-            chosenBtn.type = 'button';
-            chosenBtn.className = 'btn btn-selected btn-block';
-            chosenBtn.disabled = true;
-            chosenBtn.textContent = '✓ Вы записаны';
-            actions.append(chosenBtn);
+            const chosenBadge = document.createElement('span');
+            chosenBadge.className = 'enrolled-badge';
+            chosenBadge.textContent = 'Вы записаны';
+            actions.append(chosenBadge);
+            if (!state.closed) {
+                const cancelBtn = document.createElement('button');
+                cancelBtn.type = 'button';
+                cancelBtn.className = 'btn btn-ghost btn-block btn-sm';
+                cancelBtn.disabled = state.busy;
+                cancelBtn.textContent = 'Отменить запись';
+                cancelBtn.addEventListener('click', () => {
+                    actions.textContent = '';
+                    const confirmRow = document.createElement('div');
+                    confirmRow.className = 'inline-confirm';
+                    const yesBtn = document.createElement('button');
+                    yesBtn.type = 'button';
+                    yesBtn.className = 'btn btn-coral btn-sm';
+                    yesBtn.textContent = 'Точно отменить';
+                    yesBtn.addEventListener('click', () => cancelEnrollment());
+                    const noBtn = document.createElement('button');
+                    noBtn.type = 'button';
+                    noBtn.className = 'btn btn-ghost btn-sm';
+                    noBtn.textContent = 'Отмена';
+                    noBtn.addEventListener('click', () => renderCatalog());
+                    confirmRow.append(yesBtn, noBtn);
+                    actions.append(confirmRow);
+                });
+                actions.append(cancelBtn);
+            }
         } else if (!state.closed) {
-            const choose = document.createElement('button');
-            choose.type = 'button';
-            choose.className = 'btn btn-block';
-            choose.disabled = state.busy;
-            choose.textContent = selectedId() ? 'Перезаписаться' : 'Выбрать курс';
-            choose.addEventListener('click', () => chooseElective(elective.id));
-            actions.append(choose);
+            if (quota.remaining > 0) {
+                const choose = document.createElement('button');
+                choose.type = 'button';
+                choose.className = 'btn btn-block';
+                choose.disabled = state.busy;
+                choose.textContent = selectedId() ? 'Сменить выбор' : 'Выбрать курс';
+                choose.addEventListener('click', () => {
+                    if (!selectedId()) {
+                        chooseElective(elective.id);
+                        return;
+                    }
+                    actions.textContent = '';
+                    const confirmRow = document.createElement('div');
+                    confirmRow.className = 'inline-confirm';
+                    const yesBtn = document.createElement('button');
+                    yesBtn.type = 'button';
+                    yesBtn.className = 'btn btn-sm';
+                    yesBtn.textContent = 'Подтвердить смену';
+                    yesBtn.addEventListener('click', () => chooseElective(elective.id));
+                    const noBtn = document.createElement('button');
+                    noBtn.type = 'button';
+                    noBtn.className = 'btn btn-ghost btn-sm';
+                    noBtn.textContent = 'Отмена';
+                    noBtn.addEventListener('click', () => renderCatalog());
+                    confirmRow.append(yesBtn, noBtn);
+                    actions.append(confirmRow);
+                });
+                actions.append(choose);
+            } else {
+                const inWish = state.wishlistIds.has(elective.id);
+                const wishBtn = document.createElement('button');
+                wishBtn.type = 'button';
+                wishBtn.className = inWish ? 'btn btn-selected btn-block' : 'btn btn-ghost btn-block';
+                wishBtn.disabled = state.busy;
+                wishBtn.textContent = inWish ? '✓ В листе ожидания' : 'В лист ожидания';
+                wishBtn.addEventListener('click', () => toggleWishlist(elective.id));
+                actions.append(wishBtn);
+            }
         } else {
             const details = document.createElement('button');
             details.type = 'button';
@@ -395,7 +457,7 @@
         }
 
         aside.append(actions);
-        row.append(media, body, aside);
+        row.append(body, aside);
         return row;
     }
 
@@ -418,14 +480,28 @@
         }
 
         const selected = selectedId();
-        const visible = electives.filter(
-            (elective) => quotaFor(elective, state.streamId).remaining > 0
-                || elective.id === selected
-        );
+        const searchInput = byId('catalog-search');
+        const query = (searchInput ? searchInput.value : '').trim().toLowerCase();
+        const activeChip = document.querySelector('#filter-chips .filter-chip.active');
+        const filterMode = activeChip ? activeChip.dataset.filter : 'all';
+
+        const visible = electives.filter((elective) => {
+            if (filterMode === 'available') {
+                const rem = quotaFor(elective, state.streamId).remaining;
+                if (rem <= 0 && elective.id !== selected) return false;
+            }
+            if (query) {
+                const hay = `${elective.title} ${elective.teacher || ''} ${elective.short_description || ''}`.toLowerCase();
+                if (!hay.includes(query)) return false;
+            }
+            return true;
+        });
 
         if (!visible.length) {
             empty.hidden = false;
-            empty.textContent = 'На всех дисциплинах вашего потока закончились свободные места.';
+            empty.textContent = query
+                ? 'По вашему запросу дисциплины не найдены.'
+                : 'На всех дисциплинах вашего потока закончились свободные места.';
             return;
         }
 
@@ -505,6 +581,65 @@
     }
 
     /* ------------------------------------------------------------- выбор */
+
+    async function loadWishlist() {
+        try {
+            const res = await fetch('/api/wishlist/me');
+            if (!res.ok) return;
+            const data = await res.json();
+            state.wishlistIds = new Set((data.items || []).map((i) => Number(i.elective_id)));
+        } catch (_e) {
+            /* ignore */
+        }
+    }
+
+    async function cancelEnrollment() {
+        if (state.busy || state.closed) return;
+        state.busy = true;
+        renderCatalog();
+        try {
+            const res = await fetch('/api/submissions/me', { method: 'DELETE' });
+            const body = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                flash(body.message || errorText(body.error, 'Не удалось отменить запись'), 'error');
+                return;
+            }
+            state.current = null;
+            state.submission = null;
+            await refreshCatalog();
+            renderAll();
+            flash('Запись отменена, место освобождено', 'ok');
+        } finally {
+            state.busy = false;
+            renderCatalog();
+        }
+    }
+
+    async function toggleWishlist(electiveId) {
+        if (state.busy || state.closed) return;
+        state.busy = true;
+        const inWish = state.wishlistIds.has(electiveId);
+        try {
+            const res = await fetch(`/api/wishlist/${electiveId}`, {
+                method: inWish ? 'DELETE' : 'POST',
+            });
+            const body = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                flash(body.message || errorText(body.error, 'Не удалось обновить лист ожидания'), 'error');
+                return;
+            }
+            if (inWish) {
+                state.wishlistIds.delete(electiveId);
+                flash('Удалено из листа ожидания', 'ok');
+            } else {
+                state.wishlistIds.add(electiveId);
+                flash('Добавлено в лист ожидания', 'ok');
+            }
+            renderCatalog();
+        } finally {
+            state.busy = false;
+        }
+    }
 
     async function refreshCatalog() {
         try {
@@ -865,10 +1000,26 @@
         modal.addEventListener('close', () => {
             state.modalElectiveId = null;
         });
+        byId('catalog-search')?.addEventListener('input', () => renderCatalog());
+        document.querySelectorAll('#filter-chips .filter-chip').forEach((chip) => {
+            chip.addEventListener('click', () => {
+                document.querySelectorAll('#filter-chips .filter-chip').forEach((c) => c.classList.remove('active'));
+                chip.classList.add('active');
+                renderCatalog();
+            });
+        });
         setInterval(updateCountdown, 30000);
+        setInterval(async () => {
+            if (document.visibilityState === 'visible' && state.student && !state.closed && !state.busy) {
+                await refreshCatalog();
+                renderCatalog();
+                renderBanner();
+            }
+        }, 10000);
     }
 
     attach();
     renderLoginNote();
     loadExisting();
+    loadWishlist();
 })();

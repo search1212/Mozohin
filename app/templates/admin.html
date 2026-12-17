@@ -7,6 +7,11 @@
 <button class="btn btn-ghost btn-sm" id="logout" type="button">Выйти</button>
 {% endblock %}
 
+{% block mobile_actions %}
+<a class="btn btn-ghost" href="/">Открыть сайт</a>
+<button class="btn btn-ghost" id="mobile-logout" type="button">Выйти</button>
+{% endblock %}
+
 {% block content %}
 <div class="admin-main">
     <div class="admin-topbar">
@@ -23,15 +28,17 @@
         </div>
     </div>
 
+    <div class="admin-layout">
     <div class="tabs" id="tabs">
-        <button class="tab active" data-tab="campaign" type="button">Кампании</button>
-        <button class="tab" data-tab="streams" type="button">Потоки</button>
+        <button class="tab active" data-tab="results" type="button">Списки и результаты</button>
         <button class="tab" data-tab="electives" type="button">Элективы</button>
+        <button class="tab" data-tab="streams" type="button">Потоки</button>
+        <button class="tab" data-tab="campaign" type="button">Кампании</button>
         <button class="tab" data-tab="import" type="button">Импорт из текста</button>
-        <button class="tab" data-tab="results" type="button">Списки и результаты</button>
     </div>
+    <div class="admin-content">
 
-    <section class="panel active" id="panel-campaign">
+    <section class="panel" id="panel-campaign">
         <div class="panel-head"><h2>Выбранная кампания</h2></div>
         <div class="card" id="campaign-current"></div>
 
@@ -126,18 +133,36 @@
         <div id="import-draft" style="margin-top:16px;"></div>
     </section>
 
-    <section class="panel" id="panel-results">
+    <section class="panel active" id="panel-results">
         <div class="panel-head">
             <h2>Списки записавшихся и результаты</h2>
             <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
                 <select id="results-campaign-select" style="width:auto; min-width:220px;"></select>
                 <button class="btn btn-ghost btn-sm" id="results-refresh" type="button">Обновить</button>
-                <a class="btn btn-sm" id="results-csv" href="#">Скачать CSV</a>
+                <input type="search" id="results-search" class="input input-sm" placeholder="Поиск по ФИО или группе...">
+                <a class="btn btn-sm" id="results-xlsx" href="#">Скачать Excel (.xlsx)</a>
+                <a class="btn btn-ghost btn-sm" id="results-csv" href="#">Скачать CSV</a>
             </div>
         </div>
         <div id="results"></div>
     </section>
+    </div>
+    </div>
 </div>
+
+<dialog class="dialog" id="confirm-dialog">
+    <div class="dialog-body">
+        <div class="dialog-head">
+            <h3 id="confirm-title">Подтверждение</h3>
+            <button type="button" class="close-x" id="confirm-close" aria-label="Закрыть">✕</button>
+        </div>
+        <p id="confirm-message" style="margin: 8px 0 16px;"></p>
+        <div class="dialog-actions">
+            <button type="button" class="btn btn-ghost" id="confirm-cancel">Отмена</button>
+            <button type="button" class="btn btn-danger" id="confirm-ok">Удалить</button>
+        </div>
+    </div>
+</dialog>
 
 <dialog class="dialog" id="campaign-dialog">
     <div class="dialog-body">

@@ -20,9 +20,12 @@ from app.services import submissions as submissions_service
 from app.services.auth import (
     SDO_SESSION_COOKIE,
     STUDENT_COOKIE,
+    client_ip,
     cookie_secure,
+    is_choice_rate_limited,
     parse_sdo_session,
     parse_sdo_ticket,
+    record_choice_action,
     sdo_session_token,
     sdo_ticket_token,
     student_id,
@@ -397,10 +400,22 @@ async def student_logout(response: Response) -> dict:
     return {"ok": True}
 
 
+def _check_choice_rate_limit(request: Request) -> None:
+    ip = client_ip(request)
+    if is_choice_rate_limited(ip):
+        raise ServiceError(
+            "rate_limited",
+            "Слишком частая смена выбора. Подождите минуту и попробуйте снова.",
+            status=429,
+        )
+    record_choice_action(ip)
+
+
 @router.post("/api/submissions")
 async def create_submission(
     payload: SubmissionIn, request: Request, response: Response, db: Db
 ) -> dict:
+    _check_choice_rate_limit(request)
     sdo_student = parse_sdo_session(request.cookies.get(SDO_SESSION_COOKIE))
     if settings.moodle_required and not sdo_student:
         raise ServiceError(
@@ -493,6 +508,7 @@ async def my_submission(request: Request, response: Response, db: Db) -> dict | 
 
 @router.put("/api/submissions/me")
 async def update_my_submission(payload: PrioritiesIn, request: Request, db: Db) -> dict:
+    _check_choice_rate_limit(request)
     if settings.moodle_required and not parse_sdo_session(request.cookies.get(SDO_SESSION_COOKIE)):
         raise ServiceError(
             "sdo_auth_required",
@@ -529,3 +545,107 @@ async def my_result(request: Request, db: Db) -> dict:
             "stream_code": submission["stream_code"],
         },
     }
+
+
+@router.delete("/api/submissions/me")
+async def cancel_my_submission(request: Request, response: Response, db: Db) -> dict:
+    _check_choice_rate_limit(request)
+    if settings.moodle_required and not parse_sdo_session(request.cookies.get(SDO_SESSION_COOKIE)):
+        raise ServiceError(
+            "sdo_auth_required",
+            "Для отмены записи войдите через СДО КГУ",
+            status=401,
+        )
+    submission_id = student_id(request.cookies.get(STUDENT_COOKIE))
+    if not submission_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="submission_not_found")
+    await submissions_service.cancel_submission(db, submission_id)
+    response.delete_cookie(STUDENT_COOKIE)
+    return {"ok": True}
+
+
+async def _wishlist_identity(
+    request: Request, db: aiosqlite.Connection
+) -> tuple[int, int, str, str, str]:
+    """Возвращает (campaign_id, stream_id, full_name, normalized_name, group_code) для вишлиста."""
+    campaign = await campaigns.get_current(db)
+    if not campaign or campaign["status"] != "open":
+        raise ServiceError("campaign_closed", "Кампания выбора закрыта", status=409)
+    campaign_id = int(campaign["id"])
+
+    sdo_student = parse_sdo_session(request.cookies.get(SDO_SESSION_COOKIE))
+    if sdo_student:
+        full_name = str(sdo_student["full_name"])
+        return (
+            campaign_id,
+            int(sdo_student["stream_id"]),
+            full_name,
+            normalize_name(full_name),
+            str(sdo_student.get("group_code") or ""),
+        )
+
+    submission_id = student_id(request.cookies.get(STUDENT_COOKIE))
+    if submission_id:
+        sub = await repo.get_submission(db, submission_id)
+        if sub and int(sub["campaign_id"]) == campaign_id:
+            full_name = str(sub["full_name"])
+            return (
+                campaign_id,
+                int(sub["stream_id"]),
+                full_name,
+                normalize_name(full_name),
+                str(sub.get("group_code") or sub["stream_code"]),
+            )
+
+    raise ServiceError(
+        "auth_required",
+        "Сначала войдите (введите ФИО и группу или войдите через СДО)",
+        status=401,
+    )
+
+
+@router.get("/api/wishlist/me")
+async def my_wishlist(request: Request, db: Db) -> dict:
+    try:
+        campaign_id, stream_id, _, normalized_name, _ = await _wishlist_identity(request, db)
+    except ServiceError:
+        return {"items": []}
+    items = await repo.list_wishlist_for_student(
+        db,
+        campaign_id=campaign_id,
+        stream_id=stream_id,
+        normalized_name=normalized_name,
+    )
+    return {"items": items}
+
+
+@router.post("/api/wishlist/{elective_id}")
+async def add_to_wishlist(elective_id: int, request: Request, db: Db) -> dict:
+    _check_choice_rate_limit(request)
+    campaign_id, stream_id, full_name, normalized_name, group_code = await _wishlist_identity(
+        request, db
+    )
+    item = await repo.add_wishlist_item(
+        db,
+        campaign_id=campaign_id,
+        stream_id=stream_id,
+        full_name=full_name,
+        normalized_name=normalized_name,
+        group_code=group_code,
+        elective_id=elective_id,
+    )
+    return {"item": item}
+
+
+@router.delete("/api/wishlist/{elective_id}")
+async def remove_from_wishlist(elective_id: int, request: Request, db: Db) -> dict:
+    _check_choice_rate_limit(request)
+    campaign_id, stream_id, _, normalized_name, _ = await _wishlist_identity(request, db)
+    removed = await repo.remove_wishlist_item(
+        db,
+        campaign_id=campaign_id,
+        stream_id=stream_id,
+        normalized_name=normalized_name,
+        elective_id=elective_id,
+    )
+    return {"ok": removed}

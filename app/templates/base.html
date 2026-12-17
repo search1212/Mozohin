@@ -4,7 +4,10 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{% block title %}{{ app_title }}{% endblock %}</title>
-    <link rel="stylesheet" href="/static/css/style.css?v=5">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/css/style.css?v=7">
 </head>
 <body class="{% block body_class %}{% endblock %}">
 <header class="site-header">
@@ -16,12 +19,27 @@
                 <span>Костромской госуниверситет</span>
             </span>
         </a>
-        <div class="brand-title">{{ app_title }}</div>
-        <nav class="header-actions">
+        <nav class="header-actions" id="headerNav">
+            <button type="button" class="btn btn-ghost btn-sm icon-btn" id="themeToggle" aria-label="Переключить тему" title="Переключить тему">
+                <svg class="theme-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            </button>
             {% block header_actions %}
+            <a class="btn btn-ghost btn-sm" href="/">Каталог</a>
             <a class="btn btn-ghost btn-sm" href="/admin">Администрирование</a>
             {% endblock %}
         </nav>
+        <button type="button" class="burger-btn" id="burgerBtn" aria-label="Открыть меню" aria-expanded="false">
+            <span></span><span></span><span></span>
+        </button>
+    </div>
+    <div class="mobile-menu hidden" id="mobileMenu">
+        <div class="container mobile-menu-inner">
+            <button type="button" class="btn btn-ghost" id="themeToggleMobile">Тёмная тема</button>
+            {% block mobile_actions %}
+            <a class="btn btn-ghost" href="/">Каталог</a>
+            <a class="btn btn-ghost" href="/admin">Администрирование</a>
+            {% endblock %}
+        </div>
     </div>
 </header>
 
@@ -34,10 +52,71 @@
 <footer class="site-footer">
     <div class="container footer-inner">
         <span>Костромской государственный университет · Высшая ИТ-школа</span>
-        <span>Сервис выбора элективных дисциплин</span>
+        <span>
+            <a href="#offer" class="footer-link">Оферта</a> ·
+            <a href="#privacy" class="footer-link">Политика обработки данных</a>
+        </span>
     </div>
 </footer>
 
+<script>
+(function(){
+  const btn = document.getElementById('burgerBtn');
+  const menu = document.getElementById('mobileMenu');
+  if (!btn || !menu) return;
+  btn.addEventListener('click', function(){
+    const open = menu.classList.toggle('hidden') === false;
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    btn.classList.toggle('is-open', open);
+  });
+})();
+(function(){
+  const root = document.documentElement;
+  const toggle = document.getElementById('themeToggle');
+  const toggleMob = document.getElementById('themeToggleMobile');
+  const saved = localStorage.getItem('elective_theme');
+  const moonSvg = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+  const sunSvg = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>';
+  function apply(theme) {
+    const label = theme === 'dark' ? 'Светлая тема' : 'Тёмная тема';
+    if (theme === 'dark') {
+      root.setAttribute('data-theme', 'dark');
+    } else {
+      root.removeAttribute('data-theme');
+    }
+    if (toggle) toggle.innerHTML = theme === 'dark' ? sunSvg : moonSvg;
+    if (toggleMob) toggleMob.textContent = label;
+  }
+  apply(saved || 'light');
+  function onToggle() {
+    const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    localStorage.setItem('elective_theme', next);
+    apply(next);
+  }
+  if (toggle) toggle.addEventListener('click', onToggle);
+  if (toggleMob) toggleMob.addEventListener('click', onToggle);
+
+  const mobLogout = document.getElementById('mobile-logout');
+  if (mobLogout) {
+    mobLogout.addEventListener('click', function(){
+      const realLogout = document.getElementById('logout');
+      if (realLogout) realLogout.click();
+    });
+  }
+  const userChip = document.getElementById('user-chip');
+  const mobUserChip = document.getElementById('mobile-user-chip');
+  const mobUserInfo = document.getElementById('mobile-user-info');
+  const headerUser = document.getElementById('header-user');
+  if (userChip && mobUserChip && mobUserInfo && headerUser) {
+    const syncUser = () => {
+      mobUserChip.textContent = userChip.textContent;
+      mobUserInfo.hidden = headerUser.hidden;
+    };
+    new MutationObserver(syncUser).observe(headerUser, { attributes: true, subtree: true, characterData: true, childList: true });
+    syncUser();
+  }
+})();
+</script>
 {% block scripts %}{% endblock %}
 </body>
 </html>

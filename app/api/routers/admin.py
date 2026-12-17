@@ -53,6 +53,44 @@ MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 ALLOWED_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"}
 
 
+@router.get("/admin/electives/new", response_class=HTMLResponse)
+async def admin_elective_new(request: Request, db: Db, _: Admin) -> Response:
+    streams = await streams_service.list_streams(db)
+    return templates.TemplateResponse(
+        request,
+        "admin_elective_form.html",
+        {
+            "app_title": settings.app_title,
+            "elective": None,
+            "streams": streams,
+            "default_capacity": settings.default_capacity,
+            "default_min_capacity": settings.default_min_capacity,
+        },
+    )
+
+
+@router.get("/admin/electives/{elective_id}/edit", response_class=HTMLResponse)
+async def admin_elective_edit(elective_id: int, request: Request, db: Db, _: Admin) -> Response:
+    elective = next(
+        (e for e in await repo.list_electives(db) if int(e["id"]) == elective_id),
+        None,
+    )
+    if not elective:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="elective_not_found")
+    streams = await streams_service.list_streams(db)
+    return templates.TemplateResponse(
+        request,
+        "admin_elective_form.html",
+        {
+            "app_title": settings.app_title,
+            "elective": elective,
+            "streams": streams,
+            "default_capacity": settings.default_capacity,
+            "default_min_capacity": settings.default_min_capacity,
+        },
+    )
+
+
 @router.get("/admin/login", response_class=HTMLResponse)
 async def login_page(request: Request) -> Response:
     if is_admin(request.cookies.get(ADMIN_COOKIE)):
@@ -279,6 +317,96 @@ async def import_preview(payload: ImportPreviewIn, db: Db, _: Admin) -> dict:
     return await importer.preview_and_store(db, payload.text)
 
 
+@router.post("/api/admin/import/excel")
+async def import_excel(
+    db: Db, _: Admin, file: Annotated[UploadFile, File()]
+) -> dict:
+    import io
+
+    from openpyxl import load_workbook
+
+    filename = (file.filename or "").lower()
+    if not filename.endswith(".xlsx"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Поддерживаются только файлы .xlsx",
+        )
+    raw = await file.read()
+    if len(raw) > 5 * 1024 * 1024:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Файл слишком большой (максимум 5 МБ)",
+        )
+    try:
+        wb = load_workbook(io.BytesIO(raw), data_only=True)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Не удалось прочитать Excel-файл: {exc}",
+        ) from exc
+
+    ws = wb.active
+    rows = list(ws.iter_rows(values_only=True))
+    if not rows:
+        return {"items": [], "batch_id": 0}
+
+    headers = [str(h or "").strip().lower() for h in rows[0]]
+    has_header = any(
+        k in h for h in headers for k in ("назван", "title", "курс", "электив", "преподав")
+    )
+    data_rows = rows[1:] if has_header else rows
+
+    def _col(row: tuple, names: tuple[str, ...], fallback_idx: int) -> str:
+        if has_header:
+            for idx, h in enumerate(headers):
+                if any(n in h for n in names) and idx < len(row):
+                    return str(row[idx] or "").strip()
+        if fallback_idx < len(row):
+            return str(row[fallback_idx] or "").strip()
+        return ""
+
+    def _int_col(row: tuple, names: tuple[str, ...], fallback_idx: int, default: int) -> int:
+        val = _col(row, names, fallback_idx)
+        try:
+            return int(float(val)) if val else default
+        except ValueError:
+            return default
+
+    items: list[dict] = []
+    for row in data_rows:
+        if not row or not any(row):
+            continue
+        title = _col(row, ("назван", "title", "курс", "электив"), 0)
+        if not title:
+            continue
+        teacher = _col(row, ("преподав", "teacher", "лектор"), 1)
+        short_desc = _col(row, ("кратк", "short"), 2)
+        desc = _col(row, ("описан", "desc", "программ"), 3) or short_desc
+        capacity = _int_col(
+            row, ("вместим", "квот", "мест", "capacity"), 4, settings.default_capacity
+        )
+        min_cap = _int_col(row, ("мин", "min"), 5, settings.default_min_capacity)
+        items.append(
+            {
+                "title": title,
+                "teacher": teacher,
+                "short_description": short_desc or desc[:220],
+                "description": desc,
+                "teacher_bio": "",
+                "capacity": max(1, capacity),
+                "min_capacity": max(0, min_cap),
+            }
+        )
+
+    batch_id = await repo.save_import_batch(
+        db,
+        source_text=f"excel:{file.filename or 'upload.xlsx'}",
+        model="excel",
+        raw_response="",
+    )
+    return {"items": items, "batch_id": batch_id}
+
+
 @router.post("/api/admin/import/save")
 async def import_save(payload: ImportSaveIn, db: Db, _: Admin) -> dict:
     return await importer.save_items(
@@ -308,6 +436,16 @@ async def download_stats(campaign_id: int, db: Db, _: Admin) -> Response:
         content="\ufeff" + content,
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="electives-{campaign_id}.csv"'},
+    )
+
+
+@router.get("/api/admin/stats.xlsx")
+async def download_stats_xlsx(campaign_id: int, db: Db, _: Admin) -> Response:
+    content = await stats_service.build_xlsx(db, campaign_id)
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="electives-{campaign_id}.xlsx"'},
     )
 
 

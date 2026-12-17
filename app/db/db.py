@@ -115,6 +115,21 @@ CREATE TABLE IF NOT EXISTS app_meta (
     value TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS wishlist (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    campaign_id     INTEGER NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    stream_id       INTEGER NOT NULL REFERENCES streams(id) ON DELETE CASCADE,
+    full_name       TEXT    NOT NULL,
+    normalized_name TEXT    NOT NULL,
+    group_code      TEXT    NOT NULL DEFAULT '',
+    elective_id     INTEGER NOT NULL REFERENCES electives(id) ON DELETE CASCADE,
+    created_at      INTEGER NOT NULL DEFAULT (strftime('%s','now')),
+    UNIQUE (campaign_id, stream_id, normalized_name, elective_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_wishlist_campaign_elective
+    ON wishlist (campaign_id, elective_id);
+
 CREATE INDEX IF NOT EXISTS idx_submissions_campaign
     ON submissions (campaign_id, stream_id);
 CREATE INDEX IF NOT EXISTS idx_priorities_elective

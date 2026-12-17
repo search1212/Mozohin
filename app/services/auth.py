@@ -23,6 +23,10 @@ LOGIN_WINDOW_SECONDS = 60.0
 LOGIN_MAX_ATTEMPTS = 5
 _failed_logins: dict[str, list[float]] = defaultdict(list)
 
+CHOICE_WINDOW_SECONDS = 60.0
+CHOICE_MAX_ATTEMPTS = 10
+_choice_actions: dict[str, list[float]] = defaultdict(list)
+
 
 def cookie_secure(request: Request) -> bool:
     """Определяет флаг Secure для cookie (автоматически по HTTPS или из конфига)."""
@@ -61,6 +65,24 @@ def record_login_failure(ip: str, *, now_ts: float | None = None) -> None:
 
 def clear_login_failures(ip: str) -> None:
     _failed_logins.pop(ip, None)
+
+
+def is_choice_rate_limited(key: str, *, now_ts: float | None = None) -> bool:
+    """Проверяет лимит частоты смены выбора/отмены/вишлиста для защиты от флуда."""
+    current = now_ts if now_ts is not None else time.monotonic()
+    recent = [ts for ts in _choice_actions.get(key, []) if current - ts < CHOICE_WINDOW_SECONDS]
+    if recent:
+        _choice_actions[key] = recent
+    else:
+        _choice_actions.pop(key, None)
+    return len(recent) >= CHOICE_MAX_ATTEMPTS
+
+
+def record_choice_action(key: str, *, now_ts: float | None = None) -> None:
+    current = now_ts if now_ts is not None else time.monotonic()
+    recent = [ts for ts in _choice_actions.get(key, []) if current - ts < CHOICE_WINDOW_SECONDS]
+    recent.append(current)
+    _choice_actions[key] = recent
 
 
 def _signature(value: str) -> str:

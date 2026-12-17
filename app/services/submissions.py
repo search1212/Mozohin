@@ -337,3 +337,16 @@ async def student_result(db: aiosqlite.Connection, submission_id: int) -> dict |
             else None
         ),
     }
+
+
+async def cancel_submission(db: aiosqlite.Connection, submission_id: int) -> bool:
+    """Отменяет запись студента в открытой кампании и освобождает место."""
+    campaign = await _open_campaign(db)
+    submission = await repo.get_submission(db, submission_id)
+    if not submission:
+        raise ServiceError("submission_not_found", "Заявка не найдена", status=404)
+    if int(submission["campaign_id"]) != int(campaign["id"]):
+        raise ServiceError("campaign_closed", "Нельзя отменить заявку прошлой кампании", status=409)
+    await db.execute("DELETE FROM submissions WHERE id = ?", (submission_id,))
+    await db.commit()
+    return True

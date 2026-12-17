@@ -268,3 +268,137 @@ async def build_csv(db: aiosqlite.Connection, campaign_id: int) -> str:
     )
     writer.writerow(["лист ожидания", stats["totals"]["waitlist"]])
     return buffer.getvalue()
+
+
+def _safe_sheet_title(title: str, existing: set[str]) -> str:
+    """Формирует корректное уникальное имя листа Excel (до 31 символа)."""
+    cleaned = "".join(ch if ch not in r'\/?*:[]:' else " " for ch in title).strip() or "Лист"
+    base = cleaned[:31]
+    candidate = base
+    idx = 2
+    while candidate in existing:
+        suffix = f" ({idx})"
+        candidate = f"{base[: 31 - len(suffix)]}{suffix}"
+        idx += 1
+    existing.add(candidate)
+    return candidate
+
+
+async def build_xlsx(db: aiosqlite.Connection, campaign_id: int) -> bytes:
+    """Формирует структурированный Excel-отчёт (.xlsx) по кампании."""
+    import io
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+
+    stats = await build_stats(db, campaign_id)
+    wishlist_items = await repo.list_wishlist_by_campaign(db, campaign_id)
+    wishlist_by_elective: dict[int, int] = {}
+    for item in wishlist_items:
+        eid = int(item["elective_id"])
+        wishlist_by_elective[eid] = wishlist_by_elective.get(eid, 0) + 1
+
+    wb = Workbook()
+    ws_summary = wb.active
+    ws_summary.title = "Сводка"
+
+    header_font = Font(bold=True, color="FFFFFF")
+    header_fill = PatternFill(start_color="0A2463", end_color="0A2463", fill_type="solid")
+    bold_font = Font(bold=True)
+
+    ws_summary.append(["Кампания", stats["campaign"]["title"]])
+    ws_summary.append(["Статус", stats["campaign"]["status"]])
+    ws_summary.append(["Всего заявок", stats["totals"]["submissions"]])
+    ws_summary.append(["Зачислено / выбрано", stats["totals"]["assigned"]])
+    ws_summary.append(["Лист ожидания (распределение)", stats["totals"]["waitlist"]])
+    ws_summary.append(["В вишлисте (ожидание мест)", len(wishlist_items)])
+    ws_summary.append([])
+
+    summary_headers = [
+        "Электив",
+        "Преподаватель",
+        "Записано",
+        "Вместимость",
+        "Свободно",
+        "В вишлисте",
+    ]
+    ws_summary.append(summary_headers)
+    for cell in ws_summary[ws_summary.max_row]:
+        cell.font = header_font
+        cell.fill = header_fill
+
+    for el in stats["electives"]:
+        cap = int(el["capacity"])
+        taken = int(el.get("assigned_count", len(el.get("students", []))))
+        ws_summary.append(
+            [
+                el["title"],
+                el.get("teacher") or "",
+                taken,
+                cap,
+                max(0, cap - taken),
+                wishlist_by_elective.get(int(el["id"]), 0),
+            ]
+        )
+
+    for col in ws_summary.columns:
+        max_len = max((len(str(c.value or "")) for c in col), default=10)
+        ws_summary.column_dimensions[col[0].column_letter].width = min(max_len + 4, 48)
+
+    used_titles = {"Сводка", "Лист ожидания"}
+    for el in stats["electives"]:
+        ws = wb.create_sheet(title=_safe_sheet_title(el["title"], used_titles))
+        ws.append([el["title"]])
+        ws["A1"].font = bold_font
+        ws.append(["Преподаватель:", el.get("teacher") or "—"])
+        ws.append([])
+        ws.append(["№", "ФИО", "Группа", "Поток", "Статус"])
+        for cell in ws[ws.max_row]:
+            cell.font = header_font
+            cell.fill = header_fill
+        for idx, student in enumerate(el.get("students", []), start=1):
+            ws.append(
+                [
+                    idx,
+                    student["full_name"],
+                    student.get("group_code") or student.get("stream_code") or "",
+                    student.get("stream_code") or "",
+                    "ручное" if student.get("is_manual") else "записан",
+                ]
+            )
+        for col in ws.columns:
+            max_len = max((len(str(c.value or "")) for c in col), default=10)
+            ws.column_dimensions[col[0].column_letter].width = min(max_len + 4, 48)
+
+    ws_wait = wb.create_sheet(title="Лист ожидания")
+    ws_wait.append(["Тип", "ФИО", "Группа", "Поток", "Желаемый электив"])
+    for cell in ws_wait[1]:
+        cell.font = header_font
+        cell.fill = header_fill
+    for w in stats.get("waitlist", []):
+        ws_wait.append(
+            [
+                "Не распределён",
+                w["full_name"],
+                w.get("group_code") or w.get("stream_code") or "",
+                w.get("stream_code") or "",
+                ", ".join(p["title"] for p in w.get("priorities", [])),
+            ]
+        )
+    for item in wishlist_items:
+        ws_wait.append(
+            [
+                "Вишлист",
+                item["full_name"],
+                item.get("group_code") or item.get("stream_code") or "",
+                item.get("stream_code") or "",
+                item.get("elective_title") or "",
+            ]
+        )
+    for col in ws_wait.columns:
+        max_len = max((len(str(c.value or "")) for c in col), default=10)
+        ws_wait.column_dimensions[col[0].column_letter].width = min(max_len + 4, 48)
+
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()

@@ -1,0 +1,156 @@
+{% extends "base.html" %}
+
+{% block title %}{{ elective.title if elective else 'Новый электив' }} · {{ app_title }}{% endblock %}
+
+{% block header_actions %}
+<a class="btn btn-ghost btn-sm" href="/admin#electives">К списку</a>
+<a class="btn btn-ghost btn-sm" href="/">Открыть сайт</a>
+{% endblock %}
+
+{% block content %}
+<div class="admin-main">
+    <nav class="breadcrumbs" style="font-size:13px; color:var(--muted); margin-bottom:10px;">
+        <a href="/admin#electives" style="color:var(--muted); text-decoration:none;">Панель управления</a>
+        <span> / </span>
+        <a href="/admin#electives" style="color:var(--muted); text-decoration:none;">Элективы</a>
+        <span> / </span>
+        <span>{{ 'Редактирование' if elective else 'Новый электив' }}</span>
+    </nav>
+
+    <div class="admin-topbar" style="margin-bottom:24px;">
+        <h1 class="section-title" style="margin:0;">{{ elective.title if elective else 'Новый электив' }}</h1>
+        <div class="row-actions">
+            <a class="btn btn-ghost" href="/admin#electives">Отмена</a>
+            <button type="button" class="btn" id="save-elective-btn">Сохранить изменения</button>
+        </div>
+    </div>
+
+    <div class="form-error" id="page-form-error" style="margin-bottom:16px;"></div>
+
+    <form id="elective-page-form" style="display:grid; grid-template-columns: 1fr 360px; gap:24px; align-items:start;">
+        <div style="display:flex; flex-direction:column; gap:20px;">
+            <div class="card">
+                <h2 style="margin-top:0;">Основная информация</h2>
+                <div class="field">
+                    <label for="el-title">Название дисциплины</label>
+                    <input id="el-title" type="text" required value="{{ elective.title if elective else '' }}">
+                </div>
+                <div class="field">
+                    <label for="el-short">Краткое описание (для каталога)</label>
+                    <textarea id="el-short" rows="3">{{ elective.short_description if elective else '' }}</textarea>
+                </div>
+                <div class="field">
+                    <label for="el-desc">Полное описание и программа курса</label>
+                    <textarea id="el-desc" rows="7">{{ elective.description if elective else '' }}</textarea>
+                </div>
+            </div>
+
+            <div class="card">
+                <h2 style="margin-top:0;">Преподаватель</h2>
+                <div class="field">
+                    <label for="el-teacher">ФИО преподавателя</label>
+                    <input id="el-teacher" type="text" value="{{ elective.teacher if elective else '' }}">
+                </div>
+                <div class="field">
+                    <label for="el-bio">О преподавателе</label>
+                    <textarea id="el-bio" rows="3">{{ elective.teacher_bio if elective else '' }}</textarea>
+                </div>
+            </div>
+        </div>
+
+        <aside style="position:sticky; top:88px; display:flex; flex-direction:column; gap:20px;">
+            <div class="card">
+                <h2 style="margin-top:0;">Публикация</h2>
+                <label style="display:flex; align-items:center; gap:8px; margin-bottom:14px; cursor:pointer;">
+                    <input id="el-active" type="checkbox" {% if not elective or elective.is_active %}checked{% endif %}>
+                    <span>Активен и отображается студентам</span>
+                </label>
+                <div class="field" style="margin-bottom:0;">
+                    <label for="el-sort">Порядок сортировки</label>
+                    <input id="el-sort" type="number" value="{{ elective.sort_order if elective else 0 }}">
+                </div>
+            </div>
+
+            <div class="card">
+                <h2 style="margin-top:0;">Квоты и потоки</h2>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:14px;">
+                    <div class="field" style="margin-bottom:0;">
+                        <label for="el-cap">Общая квота</label>
+                        <input id="el-cap" type="number" min="1" value="{{ elective.capacity if elective else default_capacity }}">
+                    </div>
+                    <div class="field" style="margin-bottom:0;">
+                        <label for="el-min">Мин. набор</label>
+                        <input id="el-min" type="number" min="0" value="{{ elective.min_capacity if elective else default_min_capacity }}">
+                    </div>
+                </div>
+                <div class="field" style="margin-bottom:0;">
+                    <label>Доступность потокам</label>
+                    <div id="stream-links" style="display:flex; flex-direction:column; gap:8px; margin-top:6px;">
+                        {% set link_map = {} %}
+                        {% if elective and elective.links %}
+                            {% for l in elective.links %}
+                                {% set _ = link_map.update({l.stream_id: l.capacity}) %}
+                            {% endfor %}
+                        {% endif %}
+                        {% for s in streams %}
+                        <label class="stream-link-row" style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                            <span style="display:flex; align-items:center; gap:8px;">
+                                <input type="checkbox" class="stream-check" data-stream-id="{{ s.id }}" {% if s.id in link_map %}checked{% endif %}>
+                                <span>{{ s.code }}</span>
+                            </span>
+                            <input type="number" class="stream-cap" data-stream-id="{{ s.id }}" min="1" placeholder="общая" style="width:90px;" value="{{ link_map[s.id] if (s.id in link_map and link_map[s.id] is not none) else '' }}">
+                        </label>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+        </aside>
+    </form>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function(){
+  const btn = document.getElementById('save-elective-btn');
+  const err = document.getElementById('page-form-error');
+  const electiveId = {{ elective.id if elective else 'null' }};
+  btn.addEventListener('click', async function(){
+    err.textContent = '';
+    const links = [];
+    document.querySelectorAll('.stream-check').forEach((chk) => {
+      if (!chk.checked) return;
+      const sid = Number(chk.dataset.streamId);
+      const capInput = document.querySelector(`.stream-cap[data-stream-id="${sid}"]`);
+      const capVal = capInput && capInput.value.trim() ? Number(capInput.value) : null;
+      links.push({ stream_id: sid, capacity: capVal });
+    });
+    const payload = {
+      title: document.getElementById('el-title').value.trim(),
+      short_description: document.getElementById('el-short').value.trim(),
+      description: document.getElementById('el-desc').value.trim(),
+      teacher: document.getElementById('el-teacher').value.trim(),
+      teacher_bio: document.getElementById('el-bio').value.trim(),
+      capacity: Number(document.getElementById('el-cap').value || 20),
+      min_capacity: Number(document.getElementById('el-min').value || 0),
+      sort_order: Number(document.getElementById('el-sort').value || 0),
+      is_active: document.getElementById('el-active').checked,
+      links: links,
+    };
+    const url = electiveId ? `/api/admin/electives/${electiveId}` : '/api/admin/electives';
+    const method = electiveId ? 'PUT' : 'POST';
+    const res = await fetch(url, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      err.textContent = body.message || body.detail || 'Не удалось сохранить электив';
+      return;
+    }
+    window.location.href = '/admin#electives';
+  });
+})();
+</script>
+{% endblock %}
