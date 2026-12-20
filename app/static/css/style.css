@@ -2591,3 +2591,38 @@ body:has(dialog[open]) {
   height: 100vh;
   max-height: 100vh;
 }
+
+
+/* === Mobile Burger Menu Polish === */
+@media (max-width: 768px) {
+  .mobile-menu:not(.hidden) {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 64px;
+    z-index: 50;
+    background: var(--card);
+    border-bottom: 1px solid var(--line);
+    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14);
+    padding: 12px 0 16px;
+  }
+  .mobile-menu-inner {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .mobile-menu-inner .btn,
+  .mobile-menu-inner .mobile-user-info {
+    width: 100%;
+    justify-content: flex-start;
+    text-align: left;
+    min-height: 44px;
+  }
+  .mobile-user-info {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--line);
+  }
+}

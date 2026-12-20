@@ -123,12 +123,25 @@ CREATE TABLE IF NOT EXISTS wishlist (
     normalized_name TEXT    NOT NULL,
     group_code      TEXT    NOT NULL DEFAULT '',
     elective_id     INTEGER NOT NULL REFERENCES electives(id) ON DELETE CASCADE,
+    priority        INTEGER NOT NULL DEFAULT 1,
     created_at      INTEGER NOT NULL DEFAULT (strftime('%s','now')),
     UNIQUE (campaign_id, stream_id, normalized_name, elective_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_wishlist_campaign_elective
     ON wishlist (campaign_id, elective_id);
+
+CREATE TABLE IF NOT EXISTS roster (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    stream_id       INTEGER REFERENCES streams(id) ON DELETE SET NULL,
+    group_code      TEXT    NOT NULL DEFAULT '',
+    full_name       TEXT    NOT NULL,
+    normalized_name TEXT    NOT NULL,
+    moodle_username TEXT    NOT NULL DEFAULT '',
+    source          TEXT    NOT NULL DEFAULT 'excel',
+    created_at      INTEGER NOT NULL DEFAULT (strftime('%s','now')),
+    UNIQUE (group_code, normalized_name)
+);
 
 CREATE INDEX IF NOT EXISTS idx_submissions_campaign
     ON submissions (campaign_id, stream_id);

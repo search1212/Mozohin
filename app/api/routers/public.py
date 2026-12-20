@@ -53,9 +53,11 @@ async def build_catalog(db: aiosqlite.Connection) -> dict:
     campaign_status = str(campaign["status"]) if campaign else None
     live = bool(campaign and campaign_status == "open")
     global_counts: dict[int, int] = {}
+    wish_counts: dict[int, int] = {}
     stream_counts: dict[int, dict[int, int]] = {}
     if live and campaign_id is not None:
         global_counts = await repo.choice_counts(db, campaign_id)
+        wish_counts = await repo.wishlist_counts(db, campaign_id)
         for stream in streams:
             stream_id = int(stream["id"])
             stream_counts[stream_id] = await repo.choice_counts(
@@ -85,6 +87,7 @@ async def build_catalog(db: aiosqlite.Connection) -> dict:
                     "capacity": int(elective["capacity"]),
                     "min_capacity": int(elective["min_capacity"]),
                     "sort_order": int(elective.get("sort_order") or 0),
+                    "wishlist_count": wish_counts.get(elective_id, 0),
                     "stream_ids": [],
                     "stream_data": {},
                 }
@@ -620,11 +623,19 @@ async def my_wishlist(request: Request, db: Db) -> dict:
 
 
 @router.post("/api/wishlist/{elective_id}")
-async def add_to_wishlist(elective_id: int, request: Request, db: Db) -> dict:
+async def add_to_wishlist(
+    elective_id: int, request: Request, db: Db, priority: int = 1
+) -> dict:
     _check_choice_rate_limit(request)
     campaign_id, stream_id, full_name, normalized_name, group_code = await _wishlist_identity(
         request, db
     )
+    try:
+        body = await request.json()
+        if isinstance(body, dict) and body.get("priority") is not None:
+            priority = int(body["priority"])
+    except Exception:
+        pass
     item = await repo.add_wishlist_item(
         db,
         campaign_id=campaign_id,
@@ -633,6 +644,7 @@ async def add_to_wishlist(elective_id: int, request: Request, db: Db) -> dict:
         normalized_name=normalized_name,
         group_code=group_code,
         elective_id=elective_id,
+        priority=1 if priority <= 1 else 2,
     )
     return {"item": item}
 

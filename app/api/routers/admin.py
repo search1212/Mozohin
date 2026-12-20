@@ -27,6 +27,7 @@ from app.config import settings
 from app.db import repo
 from app.services import campaigns, importer
 from app.services import electives as electives_service
+from app.services import roster as roster_service
 from app.services import stats as stats_service
 from app.services import streams as streams_service
 from app.services.auth import (
@@ -446,6 +447,100 @@ async def download_stats_xlsx(campaign_id: int, db: Db, _: Admin) -> Response:
         content=content,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f'attachment; filename="electives-{campaign_id}.xlsx"'},
+    )
+
+
+@router.get("/api/admin/roster/template.xlsx")
+async def download_roster_template(_: Admin) -> Response:
+    content = roster_service.build_template_xlsx()
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="roster-template.xlsx"'},
+    )
+
+
+@router.post("/api/admin/roster/import")
+async def import_roster_excel(
+    db: Db, _: Admin, file: Annotated[UploadFile, File()]
+) -> dict:
+    filename = (file.filename or "").lower()
+    if not filename.endswith(".xlsx"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Поддерживаются только файлы .xlsx",
+        )
+    raw = await file.read()
+    if len(raw) > 5 * 1024 * 1024:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Файл слишком большой (максимум 5 МБ)",
+        )
+    return await roster_service.import_excel_roster(db, raw)
+
+
+@router.post("/api/admin/roster/sync-sdo")
+async def sync_roster_sdo(request: Request, db: Db, _: Admin) -> dict:
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    username = body.get("username") if isinstance(body, dict) else None
+    password = body.get("password") if isinstance(body, dict) else None
+    stream_codes = body.get("stream_codes") if isinstance(body, dict) else None
+    return await roster_service.sync_roster_from_moodle(
+        db, username=username, password=password, stream_codes=stream_codes
+    )
+
+
+@router.get("/api/admin/roster/missing")
+async def get_missing_students(
+    db: Db, _: Admin, campaign_id: int | None = None, stream_id: int | None = None
+) -> dict:
+    current = await campaigns.get_current(db)
+    target = campaign_id or (int(current["id"]) if current else 0)
+    if not target:
+        return {"total_roster": 0, "missing_count": 0, "missing": []}
+    return await roster_service.list_not_enrolled(db, target, stream_id=stream_id)
+
+
+@router.get("/api/admin/electives/{elective_id}/export.xlsx")
+async def download_elective_xlsx(
+    elective_id: int, db: Db, _: Admin, campaign_id: int | None = None
+) -> Response:
+    current = await campaigns.get_current(db)
+    target = campaign_id or (int(current["id"]) if current else 0)
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="campaign_not_found")
+    try:
+        _, content = await stats_service.build_elective_xlsx(db, target, elective_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="elective-{elective_id}.xlsx"'
+        },
+    )
+
+
+@router.post("/api/admin/roster/auto-assign")
+async def auto_assign_missing_students(
+    request: Request, db: Db, _: Admin
+) -> dict:
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    campaign_id = body.get("campaign_id") if isinstance(body, dict) else None
+    stream_id = body.get("stream_id") if isinstance(body, dict) else None
+    current = await campaigns.get_current(db)
+    target = int(campaign_id) if campaign_id else (int(current["id"]) if current else 0)
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="campaign_not_found")
+    return await roster_service.auto_assign_missing(
+        db, target, stream_id=int(stream_id) if stream_id else None
     )
 
 

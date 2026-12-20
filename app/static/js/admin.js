@@ -792,6 +792,11 @@
             edit.addEventListener('click', () => {
                 window.location.href = `/admin/electives/${elective.id}/edit`;
             });
+            const xlsxLink = document.createElement('a');
+            xlsxLink.className = 'btn btn-ghost btn-sm';
+            xlsxLink.textContent = 'Excel';
+            xlsxLink.href = `/api/admin/electives/${elective.id}/export.xlsx${selectedCampaignId ? `?campaign_id=${selectedCampaignId}` : ''}`;
+            actions.append(xlsxLink);
             const remove = document.createElement('button');
             remove.type = 'button';
             remove.className = 'btn btn-sm btn-danger';
@@ -1270,7 +1275,14 @@
         const quota = document.createElement('span');
         quota.className = elective.enrolled >= elective.capacity ? 'badge badge-warn' : 'badge';
         quota.textContent = `${elective.enrolled} / ${elective.capacity} мест`;
-        head.append(title, quota);
+        const headRight = document.createElement('div');
+        headRight.className = 'row-actions';
+        const xlsxBtn = document.createElement('a');
+        xlsxBtn.className = 'btn btn-ghost btn-sm';
+        xlsxBtn.textContent = 'Excel';
+        xlsxBtn.href = `/api/admin/electives/${elective.id}/export.xlsx${selectedCampaignId ? `?campaign_id=${selectedCampaignId}` : ''}`;
+        headRight.append(quota, xlsxBtn);
+        head.append(title, headRight);
         card.append(head);
 
         const meta = document.createElement('p');
@@ -1419,6 +1431,7 @@
         renderStreams();
         renderElectives();
         renderImportStreams();
+    if (window._loadMissingRoster) window._loadMissingRoster();
     }
 
     function bind() {
@@ -1458,7 +1471,147 @@
 
         $('import-parse').addEventListener('click', parseImport);
         $('import-save').addEventListener('click', saveImport);
-        $('results-refresh').addEventListener('click', loadStats);
+        $('results-refresh').addEventListener('click', () => {
+            loadStats();
+            loadMissingRoster();
+        });
+
+        function populateRosterStreamFilter() {
+            const sel = $('roster-stream-filter');
+            if (!sel) return;
+            const prev = sel.value;
+            sel.textContent = '';
+            const allOpt = document.createElement('option');
+            allOpt.value = '';
+            allOpt.textContent = 'Все потоки';
+            sel.append(allOpt);
+            (state.streams || []).forEach((s) => {
+                const opt = document.createElement('option');
+                opt.value = String(s.id);
+                opt.dataset.code = s.code;
+                opt.textContent = s.code;
+                sel.append(opt);
+            });
+            sel.value = prev;
+        }
+
+        const rosterStreamSel = $('roster-stream-filter');
+        if (rosterStreamSel) {
+            rosterStreamSel.addEventListener('change', () => loadMissingRoster());
+        }
+
+        async function loadMissingRoster() {
+            const summary = $('roster-missing-summary');
+            const wrap = $('roster-missing-wrap');
+            const body = $('roster-missing-body');
+            if (!summary || !wrap || !body) return;
+            populateRosterStreamFilter();
+            try {
+                const params = new URLSearchParams();
+                if (selectedCampaignId) params.set('campaign_id', String(selectedCampaignId));
+                if (rosterStreamSel && rosterStreamSel.value) {
+                    params.set('stream_id', rosterStreamSel.value);
+                }
+                const qs = params.toString();
+                const data = await api(`/api/admin/roster/missing${qs ? `?${qs}` : ''}`);
+                if (!data.total_roster) {
+                    summary.textContent = 'Эталонный список пуст. Загрузите Excel (.xlsx) или синхронизируйте с СДО.';
+                    wrap.hidden = true;
+                    return;
+                }
+                summary.textContent = `В списке: ${data.total_roster} · Не выбрали электив: ${data.missing_count}`;
+                body.textContent = '';
+                if (!data.missing.length) {
+                    wrap.hidden = true;
+                    return;
+                }
+                wrap.hidden = false;
+                data.missing.forEach((p) => {
+                    const tr = document.createElement('tr');
+                    [p.full_name, p.group_code || p.stream_code || '—', p.moodle_username || '—', p.source].forEach((val) => {
+                        const td = document.createElement('td');
+                        td.textContent = val;
+                        tr.append(td);
+                    });
+                    body.append(tr);
+                });
+            } catch (_e) {
+                /* ignore */
+            }
+        }
+
+        const rosterFile = $('roster-excel-file');
+        if (rosterFile) {
+            rosterFile.addEventListener('change', async () => {
+                if (!rosterFile.files || !rosterFile.files[0]) return;
+                const fd = new FormData();
+                fd.append('file', rosterFile.files[0]);
+                try {
+                    const res = await fetch('/api/admin/roster/import', { method: 'POST', body: fd });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok) {
+                        toast(data.message || data.detail || 'Не удалось импортировать Excel', 'error');
+                        return;
+                    }
+                    toast(`Загружено строк: ${data.imported}. Всего в списке: ${data.total_roster}`, 'ok');
+                    loadMissingRoster();
+                } finally {
+                    rosterFile.value = '';
+                }
+            });
+        }
+
+        const rosterSyncBtn = $('roster-sync-sdo');
+        if (rosterSyncBtn) {
+            rosterSyncBtn.addEventListener('click', async () => {
+                rosterSyncBtn.disabled = true;
+                try {
+                    const username = ($('sdo-sync-username')?.value || '').trim();
+                    const password = $('sdo-sync-password')?.value || '';
+                    const selectedOpt = rosterStreamSel && rosterStreamSel.selectedOptions[0];
+                    const streamCodes = selectedOpt && selectedOpt.dataset.code
+                        ? [selectedOpt.dataset.code]
+                        : null;
+                    const data = await api('/api/admin/roster/sync-sdo', 'POST', {
+                        username,
+                        password,
+                        stream_codes: streamCodes,
+                    });
+                    if ($('sdo-sync-password')) $('sdo-sync-password').value = '';
+                    toast(`Синхронизировано из СДО: ${data.imported}. Всего в списке: ${data.total_roster}`, 'ok');
+                    loadMissingRoster();
+                } catch (err) {
+                    toast(err.message || 'Не удалось синхронизировать с СДО', 'error');
+                } finally {
+                    rosterSyncBtn.disabled = false;
+                }
+            });
+        }
+        const rosterAutoBtn = $('roster-auto-assign');
+        if (rosterAutoBtn) {
+            rosterAutoBtn.addEventListener('click', async () => {
+                const ok = await uiConfirm(
+                    'Автоматически распределить незаписавшихся студентов на свободные места (равномерно по элективам)?',
+                    'Распределить'
+                );
+                if (!ok) return;
+                rosterAutoBtn.disabled = true;
+                try {
+                    const data = await api('/api/admin/roster/auto-assign', 'POST', {
+                        campaign_id: selectedCampaignId,
+                        stream_id: rosterStreamSel && rosterStreamSel.value ? Number(rosterStreamSel.value) : null,
+                    });
+                    toast(`Распределено: ${data.assigned}. Не хватило мест / нет потока: ${data.skipped}`, 'ok');
+                    loadMissingRoster();
+                    loadStats();
+                } catch (err) {
+                    toast(err.message || 'Не удалось распределить студентов', 'error');
+                } finally {
+                    rosterAutoBtn.disabled = false;
+                }
+            });
+        }
+        window._loadMissingRoster = loadMissingRoster;
         $('logout').addEventListener('click', async () => {
             await api('/api/admin/logout', 'POST');
             window.location.href = '/';
@@ -1471,6 +1624,7 @@
     renderStreams();
     renderElectives();
     renderImportStreams();
+    if (window._loadMissingRoster) window._loadMissingRoster();
 
     const initialHash = (window.location.hash || '').replace(/^#/, '');
     if (VALID_TABS.has(initialHash)) {

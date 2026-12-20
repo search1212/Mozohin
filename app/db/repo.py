@@ -868,17 +868,22 @@ async def add_wishlist_item(
     normalized_name: str,
     group_code: str,
     elective_id: int,
+    priority: int = 1,
 ) -> dict:
+    prio = 1 if int(priority) <= 1 else 2
     await db.execute(
         """
         INSERT INTO wishlist (
-            campaign_id, stream_id, full_name, normalized_name, group_code, elective_id
+            campaign_id, stream_id, full_name, normalized_name, group_code, elective_id, priority
         )
-        VALUES (?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(campaign_id, stream_id, normalized_name, elective_id)
-        DO UPDATE SET full_name = excluded.full_name, group_code = excluded.group_code
+        DO UPDATE SET
+            full_name = excluded.full_name,
+            group_code = excluded.group_code,
+            priority = excluded.priority
         """,
-        (campaign_id, stream_id, full_name, normalized_name, group_code, elective_id),
+        (campaign_id, stream_id, full_name, normalized_name, group_code, elective_id, prio),
     )
     await db.commit()
     async with db.execute(
@@ -957,5 +962,53 @@ async def list_wishlist_by_campaign(
         ORDER BY w.created_at, w.id
         """,
         (campaign_id,),
+    ) as cur:
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def upsert_roster_entries(
+    db: aiosqlite.Connection, entries: list[dict]
+) -> int:
+    """Добавляет или обновляет студентов эталонного списка (с дедупликацией)."""
+    count = 0
+    for item in entries:
+        await db.execute(
+            """
+            INSERT INTO roster (
+                stream_id, group_code, full_name, normalized_name, moodle_username, source
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(group_code, normalized_name)
+            DO UPDATE SET
+                stream_id = COALESCE(excluded.stream_id, roster.stream_id),
+                full_name = excluded.full_name,
+                moodle_username = CASE
+                    WHEN excluded.moodle_username != '' THEN excluded.moodle_username
+                    ELSE roster.moodle_username
+                END,
+                source = excluded.source
+            """,
+            (
+                item.get("stream_id"),
+                item.get("group_code") or "",
+                item["full_name"],
+                item["normalized_name"],
+                item.get("moodle_username") or "",
+                item.get("source") or "excel",
+            ),
+        )
+        count += 1
+    await db.commit()
+    return count
+
+
+async def list_roster(db: aiosqlite.Connection) -> list[dict]:
+    async with db.execute(
+        """
+        SELECT r.*, s.code AS stream_code
+        FROM roster r
+        LEFT JOIN streams s ON s.id = r.stream_id
+        ORDER BY r.group_code, r.full_name
+        """
     ) as cur:
         return [dict(r) for r in await cur.fetchall()]

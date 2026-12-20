@@ -339,6 +339,63 @@ async def student_result(db: aiosqlite.Connection, submission_id: int) -> dict |
     }
 
 
+async def promote_from_wishlist(
+    db: aiosqlite.Connection, campaign_id: int, elective_id: int
+) -> dict | None:
+    """Автоматически зачисляет первого из листа ожидания (приоритет 1→2, далее FIFO)."""
+    async with db.execute(
+        """
+        SELECT * FROM wishlist
+        WHERE campaign_id = ? AND elective_id = ?
+        ORDER BY priority ASC, created_at ASC, id ASC
+        LIMIT 1
+        """,
+        (campaign_id, elective_id),
+    ) as cur:
+        row = await cur.fetchone()
+    if not row:
+        return None
+    w = dict(row)
+    existing = await repo.find_submission(
+        db,
+        campaign_id=campaign_id,
+        stream_id=int(w["stream_id"]),
+        normalized_name=w["normalized_name"],
+    )
+    if existing:
+        sub_id = int(existing["id"])
+        await db.execute("DELETE FROM priorities WHERE submission_id = ?", (sub_id,))
+        await db.execute(
+            "INSERT INTO priorities (submission_id, elective_id, priority) VALUES (?, ?, 1)",
+            (sub_id, elective_id),
+        )
+    else:
+        cur = await db.execute(
+            """
+            INSERT INTO submissions (
+                campaign_id, stream_id, full_name, normalized_name, group_code
+            )
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                campaign_id,
+                int(w["stream_id"]),
+                w["full_name"],
+                w["normalized_name"],
+                w.get("group_code") or "",
+            ),
+        )
+        sub_id = int(cur.lastrowid or 0)
+        if sub_id:
+            await db.execute(
+                "INSERT INTO priorities (submission_id, elective_id, priority) VALUES (?, ?, 1)",
+                (sub_id, elective_id),
+            )
+    await db.execute("DELETE FROM wishlist WHERE id = ?", (int(w["id"]),))
+    await db.commit()
+    return w
+
+
 async def cancel_submission(db: aiosqlite.Connection, submission_id: int) -> bool:
     """Отменяет запись студента в открытой кампании и освобождает место."""
     campaign = await _open_campaign(db)
@@ -347,6 +404,12 @@ async def cancel_submission(db: aiosqlite.Connection, submission_id: int) -> boo
         raise ServiceError("submission_not_found", "Заявка не найдена", status=404)
     if int(submission["campaign_id"]) != int(campaign["id"]):
         raise ServiceError("campaign_closed", "Нельзя отменить заявку прошлой кампании", status=409)
+    async with db.execute(
+        "SELECT elective_id FROM priorities WHERE submission_id = ?", (submission_id,)
+    ) as cur:
+        freed_ids = [int(r["elective_id"]) for r in await cur.fetchall()]
     await db.execute("DELETE FROM submissions WHERE id = ?", (submission_id,))
     await db.commit()
+    for eid in freed_ids:
+        await promote_from_wishlist(db, int(campaign["id"]), eid)
     return True

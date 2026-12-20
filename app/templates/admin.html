@@ -145,6 +145,41 @@
             </div>
         </div>
         <div id="results"></div>
+
+        <div class="card" style="margin-top:20px;">
+            <div class="panel-head" style="margin-bottom:10px; flex-wrap:wrap; gap:10px;">
+                <h3 style="margin:0;">Не выбрали электив (эталонный список студентов)</h3>
+                <div class="row-actions" style="flex-wrap:wrap;">
+                    <select id="roster-stream-filter" class="input input-sm" style="min-width:160px;">
+                        <option value="">Все потоки</option>
+                    </select>
+                    <a class="btn btn-ghost btn-sm" href="/api/admin/roster/template.xlsx">Скачать пример (.xlsx)</a>
+                    <label class="btn btn-ghost btn-sm" style="cursor:pointer;">
+                        Загрузить Excel (.xlsx)
+                        <input type="file" id="roster-excel-file" accept=".xlsx" hidden>
+                    </label>
+                </div>
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px;">
+                <input type="text" id="sdo-sync-username" class="input input-sm" placeholder="Логин админа СДО" style="max-width:200px;">
+                <input type="password" id="sdo-sync-password" class="input input-sm" placeholder="Пароль админа СДО" style="max-width:200px;">
+                <button class="btn btn-sm" id="roster-sync-sdo" type="button">Синхронизировать с СДО</button>
+                <button class="btn btn-ghost btn-sm" id="roster-auto-assign" type="button">Распределить незаписавшихся</button>
+            </div>
+            <p class="meta" style="margin-top:0;">
+                Пароль не сохраняется на сайте — он используется один раз для получения токена и выгрузки выбранного потока из СДО.
+                Без прав админа СДО загрузите список через Excel выше.
+            </p>
+            <div id="roster-missing-summary" class="meta" style="margin:8px 0;"></div>
+            <div class="table-wrap" id="roster-missing-wrap" hidden>
+                <table>
+                    <thead>
+                        <tr><th>ФИО</th><th>Группа</th><th>Логин СДО</th><th>Источник</th></tr>
+                    </thead>
+                    <tbody id="roster-missing-body"></tbody>
+                </table>
+            </div>
+        </div>
     </section>
     </div>
     </div>

@@ -87,8 +87,8 @@
                     <label>Доступность потокам</label>
                     <div id="stream-links" style="display:flex; flex-direction:column; gap:8px; margin-top:6px;">
                         {% set link_map = {} %}
-                        {% if elective and elective.links %}
-                            {% for l in elective.links %}
+                        {% if elective %}
+                            {% for l in (elective.links or elective.streams or []) %}
                                 {% set _ = link_map.update({l.stream_id: l.capacity}) %}
                             {% endfor %}
                         {% endif %}
@@ -138,7 +138,7 @@
       links: links,
     };
     const url = electiveId ? `/api/admin/electives/${electiveId}` : '/api/admin/electives';
-    const method = electiveId ? 'PUT' : 'POST';
+    const method = electiveId ? 'PATCH' : 'POST';
     const res = await fetch(url, {
       method,
       headers: { 'Content-Type': 'application/json' },

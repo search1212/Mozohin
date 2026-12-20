@@ -16,6 +16,7 @@
         modalElectiveId: null,
         sdoTicket: null,
         wishlistIds: new Set(),
+        wishlistPrio: new Map(),
         busy: false,
     };
 
@@ -359,6 +360,14 @@
         }
         quotaNumbers.append(leftLabel);
         quotaWrap.append(quotaNumbers);
+        if (elective.wishlist_count > 0) {
+            const wCount = document.createElement('div');
+            wCount.className = 'meta mono';
+            wCount.style.fontSize = '11px';
+            wCount.style.marginTop = '2px';
+            wCount.textContent = `В листе ожидания: ${elective.wishlist_count}`;
+            quotaWrap.append(wCount);
+        }
 
         const percent = quota.limit
             ? Math.min(100, Math.round((quota.enrolled / quota.limit) * 100))
@@ -439,13 +448,39 @@
                 actions.append(choose);
             } else {
                 const inWish = state.wishlistIds.has(elective.id);
-                const wishBtn = document.createElement('button');
-                wishBtn.type = 'button';
-                wishBtn.className = inWish ? 'btn btn-selected btn-block' : 'btn btn-ghost btn-block';
-                wishBtn.disabled = state.busy;
-                wishBtn.textContent = inWish ? '✓ В листе ожидания' : 'В лист ожидания';
-                wishBtn.addEventListener('click', () => toggleWishlist(elective.id));
-                actions.append(wishBtn);
+                if (inWish) {
+                    const prio = state.wishlistPrio.get(elective.id) || 1;
+                    const wishBtn = document.createElement('button');
+                    wishBtn.type = 'button';
+                    wishBtn.className = 'btn btn-selected btn-block btn-sm';
+                    wishBtn.disabled = state.busy;
+                    wishBtn.textContent = `✓ Ожидание (приоритет ${prio}) · Убрать`;
+                    wishBtn.addEventListener('click', () => toggleWishlist(elective.id));
+                    actions.append(wishBtn);
+                } else {
+                    const wishLabel = document.createElement('div');
+                    wishLabel.className = 'meta';
+                    wishLabel.style.fontSize = '12px';
+                    wishLabel.style.marginBottom = '4px';
+                    wishLabel.textContent = 'Мест нет. В лист ожидания:';
+                    actions.append(wishLabel);
+                    const wishRow = document.createElement('div');
+                    wishRow.className = 'inline-confirm';
+                    [
+                        [1, 'Приоритет 1', 'Основной выбор, если освободится место'],
+                        [2, 'Приоритет 2', 'Запасной вариант в листе ожидания'],
+                    ].forEach(([prio, label, title]) => {
+                        const wb = document.createElement('button');
+                        wb.type = 'button';
+                        wb.className = 'btn btn-ghost btn-sm';
+                        wb.disabled = state.busy;
+                        wb.textContent = label;
+                        wb.title = title;
+                        wb.addEventListener('click', () => toggleWishlist(elective.id, prio));
+                        wishRow.append(wb);
+                    });
+                    actions.append(wishRow);
+                }
             }
         } else {
             const details = document.createElement('button');
@@ -587,7 +622,9 @@
             const res = await fetch('/api/wishlist/me');
             if (!res.ok) return;
             const data = await res.json();
-            state.wishlistIds = new Set((data.items || []).map((i) => Number(i.elective_id)));
+            const items = data.items || [];
+            state.wishlistIds = new Set(items.map((i) => Number(i.elective_id)));
+            state.wishlistPrio = new Map(items.map((i) => [Number(i.elective_id), Number(i.priority || 1)]));
         } catch (_e) {
             /* ignore */
         }
@@ -615,13 +652,15 @@
         }
     }
 
-    async function toggleWishlist(electiveId) {
+    async function toggleWishlist(electiveId, priority = 1) {
         if (state.busy || state.closed) return;
         state.busy = true;
         const inWish = state.wishlistIds.has(electiveId);
         try {
             const res = await fetch(`/api/wishlist/${electiveId}`, {
                 method: inWish ? 'DELETE' : 'POST',
+                headers: inWish ? {} : { 'Content-Type': 'application/json' },
+                body: inWish ? undefined : JSON.stringify({ priority }),
             });
             const body = await res.json().catch(() => ({}));
             if (!res.ok) {
@@ -630,10 +669,12 @@
             }
             if (inWish) {
                 state.wishlistIds.delete(electiveId);
+                state.wishlistPrio.delete(electiveId);
                 flash('Удалено из листа ожидания', 'ok');
             } else {
                 state.wishlistIds.add(electiveId);
-                flash('Добавлено в лист ожидания', 'ok');
+                state.wishlistPrio.set(electiveId, priority);
+                flash(`Добавлено в лист ожидания (приоритет ${priority})`, 'ok');
             }
             renderCatalog();
         } finally {
@@ -1011,9 +1052,15 @@
         setInterval(updateCountdown, 30000);
         setInterval(async () => {
             if (document.visibilityState === 'visible' && state.student && !state.closed && !state.busy) {
-                await refreshCatalog();
-                renderCatalog();
-                renderBanner();
+                await Promise.all([refreshCatalog(), loadWishlist()]);
+                const hash = JSON.stringify(
+                    (state.electives || []).map((e) => [e.id, e.wishlist_count, e.stream_data])
+                ) + '|' + String(selectedId()) + '|' + [...state.wishlistIds].sort().join(',');
+                if (hash !== state._lastHash) {
+                    state._lastHash = hash;
+                    renderCatalog();
+                    renderBanner();
+                }
             }
         }, 10000);
     }
