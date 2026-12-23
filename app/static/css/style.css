@@ -2825,3 +2825,17 @@ html, body {
 .header-actions {
   margin-left: auto;
 }
+
+
+/* Stable catalog grid: fixed 2 columns on desktop */
+.course-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+}
+@media (max-width: 768px) {
+  .course-grid {
+    grid-template-columns: 1fr !important;
+  }
+}
+html {
+  scrollbar-gutter: stable;
+}

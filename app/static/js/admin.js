@@ -1612,6 +1612,22 @@
             });
         }
         window._loadMissingRoster = loadMissingRoster;
+
+        function applyResultsSearch() {
+            const input = $('results-search');
+            const q = (input ? input.value : '').trim().toLowerCase();
+            document.querySelectorAll('#results tbody tr, #roster-missing-body tr').forEach((tr) => {
+                tr.style.display = !q || tr.textContent.toLowerCase().includes(q) ? '' : 'none';
+            });
+        }
+        const resultsSearch = $('results-search');
+        if (resultsSearch) {
+            resultsSearch.addEventListener('input', applyResultsSearch);
+            const resultsBox = $('results');
+            if (resultsBox) {
+                new MutationObserver(applyResultsSearch).observe(resultsBox, { childList: true, subtree: true });
+            }
+        }
         $('logout').addEventListener('click', async () => {
             await api('/api/admin/logout', 'POST');
             window.location.href = '/';
