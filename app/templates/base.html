@@ -20,21 +20,22 @@
             </span>
         </a>
         <nav class="header-actions" id="headerNav">
-            <button type="button" class="btn btn-ghost btn-sm icon-btn" id="themeToggle" aria-label="Переключить тему" title="Переключить тему">
-                <svg class="theme-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-            </button>
             {% block header_actions %}
             <a class="btn btn-ghost btn-sm" href="/">Каталог</a>
             <a class="btn btn-ghost btn-sm" href="/admin">Администрирование</a>
             {% endblock %}
         </nav>
-        <button type="button" class="burger-btn" id="burgerBtn" aria-label="Открыть меню" aria-expanded="false">
-            <span></span><span></span><span></span>
-        </button>
+        <div class="header-controls">
+            <button type="button" class="btn btn-ghost btn-sm icon-btn" id="themeToggle" aria-label="Переключить тему" title="Переключить тему">
+                <svg class="theme-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            </button>
+            <button type="button" class="burger-btn" id="burgerBtn" aria-label="Открыть меню" aria-expanded="false">
+                <span></span><span></span><span></span>
+            </button>
+        </div>
     </div>
     <div class="mobile-menu hidden" id="mobileMenu">
         <div class="container mobile-menu-inner">
-            <button type="button" class="btn btn-ghost" id="themeToggleMobile">Тёмная тема</button>
             {% block mobile_actions %}
             <a class="btn btn-ghost" href="/">Каталог</a>
             <a class="btn btn-ghost" href="/admin">Администрирование</a>

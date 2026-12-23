@@ -2677,3 +2677,146 @@ html, body {
     flex-wrap: wrap;
   }
 }
+
+
+/* === Always-visible Theme Toggle in Header === */
+.header-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.header-controls #themeToggle {
+  display: inline-flex !important;
+  width: 40px;
+  height: 40px;
+}
+
+@media (max-width: 768px) {
+  .header-inner {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+  }
+  .header-controls #themeToggle {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+
+/* === Complete Dark Theme Contrast Fix === */
+[data-theme="dark"] label,
+[data-theme="dark"] .field label,
+[data-theme="dark"] .user-chip,
+[data-theme="dark"] .stat b,
+[data-theme="dark"] .campaign-meta dt,
+[data-theme="dark"] .campaign-meta b,
+[data-theme="dark"] .campaign-meta strong,
+[data-theme="dark"] .stream-link-row,
+[data-theme="dark"] .stream-link-row span {
+  color: #E2E8F0 !important;
+}
+
+[data-theme="dark"] .badge,
+[data-theme="dark"] .badge-info {
+  background: rgba(0, 87, 255, 0.22) !important;
+  color: #93C5FD !important;
+  border-color: rgba(59, 130, 246, 0.4) !important;
+}
+
+[data-theme="dark"] .badge-ok {
+  background: rgba(16, 185, 129, 0.18) !important;
+  color: #34D399 !important;
+  border-color: rgba(16, 185, 129, 0.35) !important;
+}
+
+[data-theme="dark"] .badge-warn {
+  background: rgba(245, 158, 11, 0.18) !important;
+  color: #FCD34D !important;
+  border-color: rgba(245, 158, 11, 0.35) !important;
+}
+
+[data-theme="dark"] .notice,
+[data-theme="dark"] .alert,
+[data-theme="dark"] .info-box,
+[data-theme="dark"] .banner-info {
+  background: rgba(0, 87, 255, 0.16) !important;
+  color: #DBEAFE !important;
+  border-color: rgba(59, 130, 246, 0.4) !important;
+}
+
+[data-theme="dark"] input:-webkit-autofill,
+[data-theme="dark"] input:-webkit-autofill:hover,
+[data-theme="dark"] input:-webkit-autofill:focus {
+  -webkit-box-shadow: 0 0 0 1000px #0F172A inset !important;
+  -webkit-text-fill-color: #F8FAFC !important;
+  caret-color: #F8FAFC !important;
+}
+
+[data-theme="dark"] input::placeholder,
+[data-theme="dark"] textarea::placeholder {
+  color: #64748B !important;
+}
+
+
+[data-theme="dark"] #campaign-current b,
+[data-theme="dark"] #campaign-current strong,
+[data-theme="dark"] #campaign-current p,
+[data-theme="dark"] .meta b,
+[data-theme="dark"] .meta strong,
+[data-theme="dark"] .card b,
+[data-theme="dark"] .card strong {
+  color: #E2E8F0 !important;
+}
+
+[data-theme="dark"] .badge-live,
+[data-theme="dark"] .badge-primary,
+[data-theme="dark"] .badge-open,
+[data-theme="dark"] [class*="badge-"] {
+  color: #93C5FD !important;
+}
+
+[data-theme="dark"] .badge-ok,
+[data-theme="dark"] .badge-success {
+  color: #34D399 !important;
+}
+
+
+/* === Targeted Dark Theme Fix for Badges, Callout, Modal Quota & Focus Input === */
+[data-theme="dark"] .badge,
+[data-theme="dark"] [class*="badge"] {
+  color: #E0F2FE !important;
+}
+
+[data-theme="dark"] .badge-ok,
+[data-theme="dark"] .badge-success,
+[data-theme="dark"] .badge-open {
+  color: #34D399 !important;
+}
+
+[data-theme="dark"] .result-banner,
+[data-theme="dark"] .hint,
+[data-theme="dark"] .callout,
+[data-theme="dark"] .prelim-banner,
+[data-theme="dark"] .results-note,
+[data-theme="dark"] #results > div:first-child {
+  color: #DBEAFE !important;
+}
+
+[data-theme="dark"] .dialog-body .course-quota,
+[data-theme="dark"] .dialog-body .quota-box,
+[data-theme="dark"] .dialog-body .modal-quota,
+[data-theme="dark"] .dialog-body .course-quota * {
+  color: #E2E8F0 !important;
+}
+
+[data-theme="dark"] input,
+[data-theme="dark"] input:focus,
+[data-theme="dark"] .input-icon input,
+[data-theme="dark"] .input-icon input:focus,
+[data-theme="dark"] .input-icon:focus-within {
+  background-color: #0F172A !important;
+  color: #F8FAFC !important;
+}
