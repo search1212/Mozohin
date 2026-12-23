@@ -356,7 +356,7 @@
         } else if (isSelected) {
             leftLabel.textContent = `Группа заполнена (${quota.enrolled} из ${quota.limit})`;
         } else {
-            leftLabel.textContent = `Мест нет (0 из ${quota.limit})`;
+            leftLabel.textContent = 'Мест нет';
         }
         quotaNumbers.append(leftLabel);
         quotaWrap.append(quotaNumbers);
