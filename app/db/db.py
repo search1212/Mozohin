@@ -180,6 +180,13 @@ async def connect(path: Path | str) -> aiosqlite.Connection:
 
 async def _migrate(db: aiosqlite.Connection) -> None:
     """Догоняет схему существующей базы: добавляет недостающие колонки и обложки."""
+    async with db.execute("PRAGMA table_info(wishlist)") as cur:
+        wish_columns = {row["name"] for row in await cur.fetchall()}
+    if wish_columns and "priority" not in wish_columns:
+        await db.execute(
+            "ALTER TABLE wishlist ADD COLUMN priority INTEGER NOT NULL DEFAULT 1"
+        )
+        await db.commit()
     async with db.execute("PRAGMA table_info(submissions)") as cur:
         sub_columns = {row["name"] for row in await cur.fetchall()}
     if "group_code" not in sub_columns:
