@@ -396,6 +396,57 @@ async def student_login(
     return {"submission": submission}
 
 
+@router.post("/api/student/test-login")
+async def student_test_login(request: Request, response: Response, db: Db) -> dict:
+    """Вход под тестовым студентом в поток 23 (например, 23-ИСбо-1)."""
+    streams = await streams_service.list_streams(db, active_only=True)
+    stream = next((s for s in streams if str(s["code"]).startswith("23-")), None)
+    if not stream and streams:
+        stream = streams[0]
+    if not stream:
+        raise ServiceError("stream_not_found", "Нет доступных потоков", status=404)
+
+    group_code = f"{stream['code']}-1"
+    student_payload = {
+        "moodle_id": 999999,
+        "username": "test-user-23",
+        "full_name": "Тестовый Студент",
+        "stream_id": int(stream["id"]),
+        "stream_code": stream["code"],
+        "group_code": group_code,
+        "course": stream.get("course") or 4,
+    }
+    response.set_cookie(
+        SDO_SESSION_COOKIE,
+        sdo_session_token(student_payload),
+        max_age=COOKIE_MAX_AGE,
+        httponly=True,
+        samesite="lax",
+        secure=cookie_secure(request),
+    )
+    campaign = await campaigns.get_current(db)
+    sub_data = None
+    if campaign:
+        existing = await repo.find_submission(
+            db,
+            campaign_id=int(campaign["id"]),
+            stream_id=int(stream["id"]),
+            normalized_name=normalize_name(student_payload["full_name"]),
+        )
+        if existing:
+            sub_data = await submissions_service.get_for_student(db, int(existing["id"]))
+            if sub_data:
+                response.set_cookie(
+                    STUDENT_COOKIE,
+                    student_token(sub_data["id"]),
+                    max_age=COOKIE_MAX_AGE,
+                    httponly=True,
+                    samesite="lax",
+                    secure=cookie_secure(request),
+                )
+    return {"student": student_payload, "submission": sub_data}
+
+
 @router.post("/api/student/logout")
 async def student_logout(response: Response) -> dict:
     response.delete_cookie(STUDENT_COOKIE)

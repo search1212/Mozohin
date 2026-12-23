@@ -2626,3 +2626,54 @@ body:has(dialog[open]) {
     border-bottom: 1px solid var(--line);
   }
 }
+
+
+/* === Mobile Responsive Fixes === */
+html, body {
+  overflow-x: hidden;
+  max-width: 100vw;
+}
+
+@media (max-width: 768px) {
+  .hero-banner {
+    padding: 18px 16px !important;
+    overflow: hidden;
+  }
+  .hero-meta {
+    flex-direction: column;
+    align-items: stretch !important;
+  }
+  .hero-timer,
+  .hero-meta .status-choice-pill {
+    width: 100%;
+    max-width: 100%;
+    white-space: normal !important;
+    word-break: break-word;
+    line-height: 1.4;
+  }
+  .catalog-search-input {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+  }
+  .course-grid {
+    grid-template-columns: 1fr !important;
+  }
+  .campaign-picker {
+    width: 100% !important;
+    flex-wrap: wrap !important;
+  }
+  .campaign-picker select {
+    min-width: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+  .panel-head {
+    flex-direction: column;
+    align-items: flex-start !important;
+    gap: 10px;
+  }
+  .row-actions {
+    flex-wrap: wrap;
+  }
+}

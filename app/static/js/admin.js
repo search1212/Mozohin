@@ -1629,5 +1629,7 @@
     const initialHash = (window.location.hash || '').replace(/^#/, '');
     if (VALID_TABS.has(initialHash)) {
         activateTab(initialHash);
+    } else {
+        loadStats();
     }
 })();

@@ -1014,6 +1014,26 @@
     function attach() {
         const sdoForm = byId('sdo-login-form');
         if (sdoForm) sdoForm.addEventListener('submit', onSdoLogin);
+        const testUserBtn = byId('test-user-login');
+        if (testUserBtn) {
+            testUserBtn.addEventListener('click', async () => {
+                testUserBtn.disabled = true;
+                try {
+                    const res = await fetch('/api/student/test-login', { method: 'POST' });
+                    const body = await res.json().catch(() => ({}));
+                    if (!res.ok) {
+                        flash(body.message || 'Не удалось войти под тестовым пользователем', 'error');
+                        return;
+                    }
+                    await completeStudentSession(body.student, body.submission);
+                    await loadWishlist();
+                    renderAll();
+                    flash('Вход выполнен под тестовым студентом (поток 23)', 'ok');
+                } finally {
+                    testUserBtn.disabled = false;
+                }
+            });
+        }
         const sdoGroupForm = byId('sdo-group-form');
         if (sdoGroupForm) sdoGroupForm.addEventListener('submit', onSdoGroupComplete);
         const resetBtn = byId('sdo-reset-login');
